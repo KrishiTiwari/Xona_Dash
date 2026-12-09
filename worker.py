@@ -1,0 +1,406 @@
+"""The sole process allowed to issue orbital data requests."""
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+import time
+from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote
+
+import requests
+from dotenv import load_dotenv
+
+from store import ROOT, SATELLITES, database, database_path, initialize, normalize, public_mode, save, utc
+
+SPACE = "https://www.space-track.org"
+CELES = "https://celestrak.org/NORAD/elements/gp.php"
+REQUEST_SPACING = {"Space-Track": 13, "CelesTrak": 4}
+
+
+class ProviderError(Exception):
+    def __init__(self, status, delay=0):
+        super().__init__(status)
+        self.delay = delay
+
+
+class RecordError(ValueError):
+    """A diagnostic safe to store in the acquisition log."""
+
+
+def checked(response):
+    if response.status_code == 200:
+        return response
+    retry = response.headers.get("Retry-After", "")
+    try:
+        delay = float(retry) if retry.isdecimal() else (
+            parsedate_to_datetime(retry).timestamp() - time.time() if retry else 0)
+    except (ValueError, TypeError, OverflowError):
+        delay = 0
+    raise ProviderError(f"HTTP {response.status_code}", max(0, delay))
+
+
+class SpaceTrack:
+    def __init__(self, session, user, password):
+        self.session = session
+        self.user = user
+        self.password = password
+        self.authenticated = False
+
+    def query(self, kind, predicates):
+        if not self.authenticated:
+            response = checked(self.session.post(
+                SPACE + "/ajaxauth/login", data={"identity": self.user, "password": self.password},
+                timeout=25, allow_redirects=False))
+            if "Failed" in response.text or not self.session.cookies:
+                raise ProviderError("Authentication rejected", 3600)
+            self.authenticated = True
+            time.sleep(3)
+        try:
+            parts = [f"{key}/{quote(str(value), safe=',<>')}" for key, value in predicates.items()]
+            url = f"{SPACE}/basicspacedata/query/class/{kind}/" + "/".join(parts) + "/format/json"
+            payload = checked(self.session.get(url, timeout=45, allow_redirects=False)).json()
+        except ProviderError:
+            self.authenticated = False
+            raise
+        if not isinstance(payload, list) or any(not isinstance(row, dict) for row in payload):
+            raise ProviderError(f"Space-Track {kind} response did not contain a list of records")
+        return payload
+
+
+def acquire(db, key, interval, run, consume):
+    provider = key.split(":")[0]
+    now = time.time()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        states = {row["key"]: row for row in db.execute(
+            "SELECT * FROM provider_state WHERE key IN (?,?)", (key, provider))}
+        if any(row["next"] > now or row["status"].startswith("Paused")
+               for row in states.values()):
+            db.commit()
+            return
+        previous = states.get(key)
+        failures = previous["failures"] if previous else 0
+        db.execute(
+            """INSERT INTO provider_state (key,attempted,next,status) VALUES (?,?,?,'Running')
+               ON CONFLICT(key) DO UPDATE SET attempted=excluded.attempted,
+               next=excluded.next,status=excluded.status""", (key, utc(), now + interval))
+        db.execute("""INSERT INTO provider_state (key,next,status) VALUES (?,?,'Ready')
+                      ON CONFLICT(key) DO UPDATE SET next=excluded.next""",
+                   (provider, now + REQUEST_SPACING[provider]))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    try:
+        incoming = run()
+        with db:
+            count = consume(incoming)
+            db.execute("""UPDATE provider_state SET success=?,status=?,failures=0,added=?
+                          WHERE key=?""", (utc(), "OK" if incoming else "No records", count, key))
+            db.execute("INSERT INTO acquisition_log (key,time,status,added) VALUES (?,?,?,?)",
+                       (key, utc(), "OK" if incoming else "No records", count))
+    except (requests.RequestException, ProviderError, ValueError, KeyError, TypeError) as error:
+        status = str(error) if isinstance(error, (ProviderError, RecordError)) else type(error).__name__
+        delay = max(interval, min(86400, 900 * 2 ** min(failures, 7)),
+                    getattr(error, "delay", 0))
+        local_history_error = ":history:" in key and isinstance(error, RecordError)
+        if local_history_error:
+            delay = interval
+        pause = provider == "CelesTrak" and status.startswith("HTTP ")
+        cooldown = time.time() + delay
+        with db:
+            db.execute("""UPDATE provider_state SET status=?,failures=failures+1,next=?,added=0
+                          WHERE key=?""", (status, cooldown, key))
+            if not local_history_error:
+                db.execute("UPDATE provider_state SET next=?,status=? WHERE key=?",
+                           (cooldown, f"Paused on {status}" if pause else "Cooldown", provider))
+            db.execute("INSERT INTO acquisition_log (key,time,status,added) VALUES (?,?,?,0)",
+                       (key, utc(), status))
+
+
+def names_match(satellite, name):
+    configured = SATELLITES.get(satellite)
+    if not configured:
+        return False
+    name = re.sub(r"[\s_-]+", "", name.upper())
+    aliases = {re.sub(r"[\s_-]+", "", alias.upper()) for alias in configured["aliases"]}
+    return name in aliases
+
+
+def catalog(db, rows):
+    added = 0
+    for row in rows:
+        satellite = int(row["NORAD_CAT_ID"])
+        name = row["SATNAME"]
+        designator = row.get("INTLDES")
+        status = "decayed" if row.get("DECAY") else "cataloged"
+        if satellite in SATELLITES and names_match(satellite, name):
+            db.execute("""UPDATE satellites SET verified=1,source=?,launch=COALESCE(?,launch),
+                          designator=?,catalog_status=?,verified_at=? WHERE id=?""",
+                       (SPACE + "/documentation", row.get("LAUNCH") or None, designator,
+                        status, utc(), satellite))
+        elif satellite not in SATELLITES and name.upper().startswith("PULSAR-"):
+            added += db.execute(
+                """INSERT OR IGNORE INTO satellites (id,name,role,launch,verified,source,
+                   designator,catalog_status) VALUES (?,?,'candidate',?,0,?,?,?)""",
+                (satellite, name, row.get("LAUNCH"), SPACE + "/documentation", designator, status)).rowcount
+    return added
+
+
+def ingest(db, rows, provider, expected, historical=False):
+    records = []
+    for raw in rows:
+        try:
+            satellite, epoch, omm = normalize(raw)
+        except KeyError as error:
+            raise RecordError(f"GP record missing required field {error.args[0]}") from error
+        except (TypeError, ValueError) as error:
+            raise RecordError("GP record contains invalid epoch, numeric elements or frame metadata") from error
+        if satellite not in expected:
+            raise RecordError("GP record returned a catalog number outside the request")
+        name = raw.get("OBJECT_NAME") or ""
+        known_name = names_match(satellite, name)
+        if name and not known_name:
+            registry = db.execute("SELECT verified,designator FROM satellites WHERE id=?",
+                                  (satellite,)).fetchone()
+            label = name.strip().upper()
+            provisional_name = label == "TBA - TO BE ASSIGNED" or re.fullmatch(
+                r"(?:[A-Z0-9-]+ )?OBJECT [A-Z0-9]+", label)
+            if not (historical and provisional_name and registry["verified"] and registry["designator"]
+                    and registry["designator"] == raw.get("OBJECT_ID")):
+                raise RecordError(f"GP object name does not match configured aliases for NORAD {satellite}")
+        if known_name and not historical:
+            db.execute("""UPDATE satellites SET verified=1,source=COALESCE(source,?),
+                          designator=COALESCE(?,designator),verified_at=?
+                          WHERE id=?""", (provider, raw.get("OBJECT_ID"), utc(), satellite))
+        records.append((raw, satellite, epoch, omm))
+    return save(db, records, provider)
+
+
+def celestrak(session, satellite):
+    body = checked(session.get(CELES, params={"CATNR": satellite, "FORMAT": "CSV"},
+                               timeout=25, allow_redirects=False)).text
+    if body.strip().rstrip(".") in {"", "No GP data found"}:
+        return []
+    reader = csv.DictReader(io.StringIO(body))
+    if not {"NORAD_CAT_ID", "EPOCH", "MEAN_MOTION"} <= set(reader.fieldnames or []):
+        raise ValueError("Invalid CSV header")
+    return list(reader)
+
+
+def eligible(db, key):
+    row = db.execute("SELECT next,status FROM provider_state WHERE key=?", (key,)).fetchone()
+    return row is None or (row["next"] <= time.time() and not row["status"].startswith("Paused"))
+
+
+def paced(db, key):
+    row = db.execute("SELECT next FROM provider_state WHERE key=?", (key,)).fetchone()
+    if row:
+        remaining = row["next"] - time.time()
+        if 0 < remaining <= REQUEST_SPACING[key] + 1:
+            time.sleep(remaining)
+
+
+def sync(db, space, public, discovery=False):
+    ids = ",".join(map(str, SATELLITES))
+    if space:
+        if discovery and datetime.now(UTC).hour >= 17:
+            for kind, predicates in (
+                ("satcat", {"NORAD_CAT_ID": ids}),
+                ("satcat_debut", {"SATNAME": "PULSAR~~", "DEBUT": ">now-1"}),
+            ):
+                paced(db, "Space-Track")
+                acquire(db, f"Space-Track:{kind}", 86400,
+                        lambda: space.query(kind, predicates),
+                        lambda rows: catalog(db, rows))
+        paced(db, "Space-Track")
+        acquire(db, "Space-Track:current", 3600, lambda: space.query(
+            "gp", {"NORAD_CAT_ID": ids, "DECAY_DATE": "null-val", "EPOCH": ">now-10"}),
+                lambda rows: ingest(db, rows, "Space-Track", SATELLITES))
+    for satellite in SATELLITES:
+        paced(db, "CelesTrak")
+        if not eligible(db, "CelesTrak"):
+            break
+        key = f"CelesTrak:{satellite}"
+        if eligible(db, key):
+            acquire(db, key, 7200, lambda: celestrak(public, satellite),
+                    lambda rows: ingest(db, rows, "CelesTrak", {satellite}))
+
+
+def manual_refresh(db, space, public, request_json):
+    """Run one rate-limited current-data check and store its outcome for the dashboard."""
+    request = json.loads(request_json)
+    last_log = db.execute("SELECT COALESCE(max(id),0) FROM acquisition_log").fetchone()[0]
+    sync(db, space, public)
+    attempts = db.execute("SELECT status,added FROM acquisition_log WHERE id>?", (last_log,)).fetchall()
+    request["added"] = sum(row["added"] for row in attempts)
+    request["failures"] = sum(row["status"] not in {"OK", "No records"} for row in attempts)
+    if request["added"]:
+        request["status"] = "saved"
+    elif attempts:
+        request["status"] = "failed" if request["failures"] == len(attempts) else "no_new"
+    else:
+        keys = {"CelesTrak": [f"CelesTrak:{satellite}" for satellite in SATELLITES]}
+        if space:
+            keys["Space-Track"] = ["Space-Track:current"]
+        states = {row["key"]: row for row in db.execute("SELECT key,next,status FROM provider_state")}
+        eligible_times = []
+        for provider, operations in keys.items():
+            if provider in states and states[provider]["status"].startswith("Paused"):
+                continue
+            provider_next = states[provider]["next"] if provider in states else 0
+            for operation in operations:
+                row = states.get(operation)
+                if not row or not row["status"].startswith("Paused"):
+                    eligible_times.append(max(provider_next, row["next"] if row else 0))
+        request["status"] = "cooldown" if eligible_times else "paused"
+        if eligible_times:
+            request["next"] = utc(datetime.fromtimestamp(min(eligible_times), UTC))
+    with db:
+        db.execute("UPDATE worker SET value=? WHERE key='manual_refresh' AND value=?",
+                   (json.dumps(request), request_json))
+
+
+def backup(db):
+    target = database_path().with_name("xona-backup.sqlite3")
+    with database(target) as destination:
+        db.backup(destination)
+
+
+def pending_history(db, through):
+    targets = db.execute("""SELECT s.id,s.launch,c.through_date FROM satellites s
+                            LEFT JOIN checkpoints c ON c.satellite=s.id
+                            WHERE s.verified=1 AND s.launch IS NOT NULL""").fetchall()
+    return [(satellite, date.fromisoformat(checkpoint or launch))
+            for satellite, launch, checkpoint in targets
+            if date.fromisoformat(checkpoint or launch) < through]
+
+
+def history(db, space, through=None):
+    if not space:
+        return
+    through = through or datetime.now(UTC).date()
+    for satellite, start in pending_history(db, through):
+        if not eligible(db, f"Space-Track:history:{satellite}"):
+            continue
+        end = min(start + timedelta(days=30), through)
+        window = (satellite, str(start), str(end))
+
+        def fetch():
+            existing = db.execute("""SELECT payload FROM history_downloads
+                                     WHERE satellite=? AND start_date=? AND end_date=?""",
+                                  window).fetchone()
+            if existing:
+                return json.loads(existing["payload"])
+            rows = space.query("gp_history", {"NORAD_CAT_ID": satellite, "EPOCH": f"{start}--{end}"})
+            with db:
+                db.execute("INSERT INTO history_downloads VALUES (?,?,?,?)", (*window, json.dumps(rows)))
+            return rows
+
+        def consume(rows):
+            count = ingest(db, rows, "Space-Track", {satellite}, historical=True)
+            db.execute("""INSERT INTO checkpoints VALUES (?,?) ON CONFLICT(satellite)
+                          DO UPDATE SET through_date=excluded.through_date""", (satellite, str(end)))
+            db.execute("DELETE FROM history_downloads WHERE satellite=? AND start_date=? AND end_date=?",
+                       window)
+            return count
+        paced(db, "Space-Track")
+        acquire(db, f"Space-Track:history:{satellite}", REQUEST_SPACING["Space-Track"], fetch, consume)
+
+
+def backfill(db, space):
+    """Import all outstanding windows up to the start of the current UTC day."""
+    through = datetime.now(UTC).date()
+    while remaining := pending_history(db, through):
+        history(db, space, through)
+        pending = pending_history(db, through)
+        if not pending:
+            break
+        with db:
+            db.execute("INSERT OR REPLACE INTO worker VALUES ('heartbeat',?)", (utc(),))
+        if pending == remaining:
+            staged = {row["satellite"] for row in db.execute("SELECT satellite FROM history_downloads")}
+            retry_ids = [satellite for satellite, _ in pending if satellite not in staged]
+            if not retry_ids:
+                print("Backfill has a downloaded window awaiting validation. See the acquisition log.")
+                return False
+            # Ordinary request spacing can delay the next pass.
+            keys = {"Space-Track", *(f"Space-Track:history:{satellite}" for satellite in retry_ids)}
+            now = time.time()
+            waits = {row["key"]: row["next"] - now for row in db.execute(
+                "SELECT key,next,status FROM provider_state") if row["key"] in keys}
+            provider_wait = waits.get("Space-Track", 0)
+            next_attempt = max(provider_wait, min(
+                waits.get(f"Space-Track:history:{satellite}", 0) for satellite in retry_ids))
+            if not 0 < next_attempt <= REQUEST_SPACING["Space-Track"]:
+                print("Backfill paused. See the acquisition log and rerun after the provider cooldown.")
+                return False
+            time.sleep(next_attempt)
+    print(f"Historical checkpoints are complete through {through} 00:00 UTC.")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for flag in ("sync", "history", "loop", "discover", "backup", "refresh"):
+        mode.add_argument(f"--{flag}", action="store_true")
+    mode.add_argument("--resume-celestrak", action="store_true",
+                      help="Clear a provider pause after reviewing the HTTP error")
+    args = parser.parse_args()
+    hosted = public_mode()
+    if not hosted:
+        load_dotenv(ROOT / ".env")
+    user, password = (None, None) if hosted else (
+        os.getenv("SPACETRACK_USER"), os.getenv("SPACETRACK_PASSWORD"))
+    if args.backup:
+        with database() as db:
+            initialize(db)
+            backup(db)
+        return
+    with database() as db, database(database_path().with_suffix(".worker-lock.sqlite3")) as lock:
+        lock.execute("PRAGMA busy_timeout=0")
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            parser.exit(1, "Another acquisition worker holds the database lock.\n")
+        initialize(db)
+        if args.resume_celestrak:
+            with db:
+                db.execute("UPDATE provider_state SET status='Cooldown' WHERE key='CelesTrak'")
+            return
+        with requests.Session() as private, requests.Session() as public:
+            space = SpaceTrack(private, user, password) if user and password else None
+            if not space and not hosted:
+                print("Space-Track credentials missing. CelesTrak remains available.")
+            if args.history and not space:
+                parser.exit(1, "Historical import requires Space-Track credentials.\n")
+            while True:
+                with db:
+                    db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
+                                   [("heartbeat", utc()), ("space_configured", str(bool(space)))])
+                request = db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()
+                if (not hosted and (args.refresh or args.loop) and request
+                        and json.loads(request["value"])["status"] == "pending"):
+                    manual_refresh(db, space, public, request["value"])
+                elif args.sync or args.loop or args.discover:
+                    sync(db, space, public, discovery=True)
+                if args.history:
+                    if not backfill(db, space):
+                        parser.exit(1)
+                if args.loop:
+                    history(db, space)
+                if not args.loop:
+                    break
+                time.sleep(30)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

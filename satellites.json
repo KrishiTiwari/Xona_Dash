@@ -1,0 +1,9 @@
+[
+  {"id":64541,"name":"Pulsar-0","role":"demonstration","launch":"2025-06-23","verified":true,"aliases":["PULSAR-0","PULSAR IOV"],"source":"https://celestrak.org/SOCRATES/table-socrates.php?MAX=250&NAME=%2C&ORDER=RELSPEED"},
+  {"id":101111,"name":"Pulsar-01","role":"production","launch":"2026-10-20","verified":true,"aliases":["PULSAR-01","PULSAR-001"],"source":"https://www.satcat.com/sats/101111"},
+  {"id":101112,"name":"Pulsar-02","role":"production","launch":"2026-10-20","verified":true,"aliases":["PULSAR-02","PULSAR-002"],"source":"https://www.satcat.com/sats/101112"},
+  {"id":101113,"name":"Pulsar-03","role":"production","launch":"2026-10-20","verified":true,"aliases":["PULSAR-03","PULSAR-003"],"source":"https://www.satcat.com/sats/101113"},
+  {"id":101114,"name":"Pulsar-04","role":"production","launch":"2026-10-20","verified":true,"aliases":["PULSAR-04","PULSAR-004"],"source":"https://www.satcat.com/sats/101114"},
+  {"id":101137,"name":"PTS-1","role":"validation","launch":"2026-10-20","verified":true,"aliases":["PTS-1","PTS-01"],"source":"https://www.satcat.com/sats/101137"},
+  {"id":101126,"name":"PTS-2","role":"validation","launch":"2026-10-20","verified":true,"aliases":["PTS-2","PTS-02"],"source":"https://www.satcat.com/sats/101126"}
+]

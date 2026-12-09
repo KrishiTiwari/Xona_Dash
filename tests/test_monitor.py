@@ -1,0 +1,400 @@
+"""Synthetic orbital fixtures and mocked provider tests."""
+import json
+import math
+import subprocess
+from datetime import datetime, UTC, timedelta
+from itertools import count
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pandas as pd
+import pytest
+import requests
+from streamlit.testing.v1 import AppTest
+
+import worker
+from coverage_search import search_coverage
+from ground import (EARTH_RADIUS_KM, find_passes, ground_latlon, observer_elevation,
+                    observer_geometry, orbit_view_positions, sample_track, teme_to_earth,
+                    visibility_dop)
+from manoeuvres import compare_orbital_fits, group_candidates, rtn_residual, screen_series
+from orbit import RADIUS, metrics, plane_separation, propagate, wrapped_difference
+from store import ROOT, database, initialize, normalize, utc
+
+
+@pytest.fixture
+def db_path(tmp_path, monkeypatch):
+    path = tmp_path / "test.sqlite3"
+    monkeypatch.setenv("XONA_DB", str(path))
+    return path
+
+
+@pytest.fixture
+def gp():
+    return dict(NORAD_CAT_ID="64541", OBJECT_NAME="PULSAR-0", OBJECT_ID="2025-135P",
+                EPOCH=utc(datetime.now(UTC) - timedelta(hours=1)), MEAN_MOTION="15",
+                ECCENTRICITY=".001", INCLINATION="97", RA_OF_ASC_NODE="359",
+                ARG_OF_PERICENTER="120", MEAN_ANOMALY="260", BSTAR=".00001",
+                MEAN_MOTION_DOT="0", MEAN_MOTION_DDOT="0")
+
+
+def test_revision_and_provenance(db_path, gp):
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            assert worker.ingest(db, [gp, gp], "Space-Track", {64541}) == 1
+            assert worker.ingest(db, [gp], "CelesTrak", {64541}) == 0
+            assert worker.ingest(db, [{**gp, "MEAN_MOTION": 15.1}], "Space-Track", {64541}) == 1
+        assert db.execute("SELECT count(*) FROM provenance").fetchone()[0] == 3
+        assert db.execute("SELECT count(DISTINCT epoch) FROM elements").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("code", [401, 403, 404, 429, 503])
+def test_celestrak_pauses_after_http_error(db_path, code):
+    def failure():
+        raise worker.ProviderError(f"HTTP {code}", 10000)
+
+    with database(db_path) as db:
+        initialize(db)
+        worker.acquire(db, "CelesTrak:64541", 7200, failure, Mock())
+        with db:
+            db.execute("UPDATE provider_state SET next=0")
+    with database(db_path) as db:
+        run = Mock()
+        worker.acquire(db, "CelesTrak:101111", 7200, run, Mock())
+        run.assert_not_called()
+
+
+def test_timeout_preserves_valid_data(db_path, gp):
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            worker.ingest(db, [gp], "Space-Track", {64541})
+        worker.acquire(db, "Space-Track:current", 3600,
+                       Mock(side_effect=requests.Timeout), Mock())
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 1
+        assert not worker.eligible(db, "Space-Track")
+
+
+def test_celestrak_rejects_bad_csv():
+    session = Mock()
+    session.get.return_value = Mock(status_code=200, text="<html>bad result</html>")
+    with pytest.raises(ValueError):
+        worker.celestrak(session, 64541)
+
+
+def test_history_checkpoint_and_resumption(db_path, gp, monkeypatch):
+    monkeypatch.setattr(worker, "paced", lambda *_: None)
+    space = Mock()
+    space.query.return_value = [gp]
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            db.execute("UPDATE satellites SET verified=0 WHERE id<>64541")
+        worker.history(db, space)
+        first = db.execute("SELECT through_date FROM checkpoints").fetchone()[0]
+        assert space.query.call_args.args[1]["EPOCH"].endswith(first)
+        with db:
+            db.execute("UPDATE provider_state SET next=0")
+        worker.history(db, space)
+        assert space.query.call_args.args[1]["EPOCH"].startswith(first)
+
+
+def test_backfill_drains_all_windows(db_path, monkeypatch):
+    ticks = count(start=100, step=60)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(
+        time=lambda: next(ticks), sleep=Mock()
+    ))
+    space = Mock()
+    space.query.return_value = []
+    today = datetime.now(UTC).date()
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            db.execute("UPDATE satellites SET verified=0 WHERE id<>64541")
+            db.execute("UPDATE satellites SET launch=? WHERE id=64541",
+                       ((today - timedelta(days=61)).isoformat(),))
+        assert worker.backfill(db, space)
+        assert space.query.call_count == 3
+        assert db.execute("SELECT through_date FROM checkpoints").fetchone()[0] == today.isoformat()
+        assert worker.backfill(db, space)
+        assert space.query.call_count == 3
+
+
+@pytest.mark.parametrize("provisional_name", ["OBJECT P", "TBA - TO BE ASSIGNED"])
+def test_history_retains_failed_window_for_local_retry(db_path, gp, monkeypatch, provisional_name):
+    monkeypatch.setattr(worker, "paced", lambda *_: None)
+    space = Mock()
+    space.query.return_value = [{**gp, "OBJECT_NAME": provisional_name}]
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            db.execute("UPDATE satellites SET verified=0 WHERE id<>64541")
+        worker.history(db, space)
+        assert db.execute("SELECT count(*) FROM history_downloads").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM checkpoints").fetchone()[0] == 0
+        with db:
+            db.execute("UPDATE satellites SET designator='2025-135P' WHERE id=64541")
+            db.execute("UPDATE provider_state SET next=0")
+        worker.history(db, space)
+        space.query.assert_called_once()
+        assert db.execute("SELECT count(*) FROM history_downloads").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM checkpoints").fetchone()[0] == 1
+
+
+def test_metrics_and_sgp4(gp):
+    catalog, epoch, record = normalize(gp)
+    values = metrics(record)
+    assert values["Period (min)"] == 96
+    assert values["Mean argument of latitude (°)"] == 20
+    assert values["J2 RAAN drift (°/day)"] > 0
+    position, velocity = propagate(catalog, epoch, record, datetime.fromisoformat(epoch))
+    assert 400 < math.hypot(*position) - RADIUS < 700
+    assert 7 < math.hypot(*velocity) < 8
+    assert propagate(101111, epoch, record, datetime.fromisoformat(epoch)) == (position, velocity)
+
+
+def test_relative_geometry():
+    assert wrapped_difference(1, 359) == 2
+    assert plane_separation(90, 1, 90, 359) == pytest.approx(2)
+    assert plane_separation(53, 90, 53, 90) == pytest.approx(0, abs=1e-6)
+
+
+def test_ground_track_and_observer_geometry(gp):
+    catalog, epoch, record = normalize(gp)
+    start = datetime.fromisoformat(epoch)
+    times, position = sample_track(catalog, epoch, record, start, 3)
+    latitudes, longitudes = ground_latlon(position)
+    assert times[-1] == 10800
+    assert len(latitudes) == len(longitudes) == len(times)
+    assert np.all(np.abs(longitudes) <= 180)
+    assert np.all(np.abs(latitudes) <= 90)
+
+    overhead = np.array([[EARTH_RADIUS_KM + 500, 0, 0]])
+    elevation, distance = observer_elevation(overhead, 0, 0, 0)
+    assert elevation[0] == pytest.approx(90)
+    assert distance[0] == pytest.approx(500)
+
+
+def test_orbit_view_freezes_earth_orientation_at_start(gp):
+    from sgp4.api import jday
+
+    catalog, epoch, record = normalize(gp)
+    start = datetime.fromisoformat(epoch)
+    times, track = sample_track(catalog, epoch, record, start, 3)
+    view = orbit_view_positions(track, start, times)
+    sample = 90
+    later = start + timedelta(seconds=int(times[sample]))
+    inertial, _ = propagate(catalog, epoch, record, later)
+    jd, fraction = jday(start.year, start.month, start.day, start.hour, start.minute,
+                        start.second + start.microsecond / 1e6)
+    expected = teme_to_earth(np.array([inertial]), (jd - 2451545) + fraction)
+    assert view[0] == pytest.approx(track[0])
+    assert view[sample] == pytest.approx(expected[0], abs=1e-6)
+
+
+def test_pass_interpolation_and_window_clipping():
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    times = np.arange(0, 181, 30)
+    elevation = np.array([15, 5, 5, 15, 30, 15, 5])
+    passes = find_passes(start, times, elevation, np.full(len(times), 600), 10)
+    assert len(passes) == 2
+    assert passes[0]["Window clipped"]
+    assert passes[0]["End (UTC)"] == start + timedelta(seconds=15)
+    assert passes[1]["Start (UTC)"] == start + timedelta(seconds=75)
+    assert passes[1]["Peak elevation (°)"] == 30
+    assert passes[1]["End (UTC)"] == start + timedelta(seconds=165)
+    assert not passes[1]["Window clipped"]
+
+
+def test_dop_with_sufficient_insufficient_and_degenerate_geometry():
+    sky = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1]], dtype=float)
+    three_visible = sky.copy()
+    three_visible[3:] = [0, 0, -1]
+    four_coplanar = sky.copy()
+    four_coplanar[4] = [0, 0, -1]
+    counts, values = visibility_dop(np.stack([sky, three_visible, four_coplanar]), 0)
+    assert counts.tolist() == [5, 3, 4]
+    assert values[0] == pytest.approx([1.5, 1, math.sqrt(1.25), 0.5, math.sqrt(2.5)])
+    assert np.isnan(values[1:]).all()
+
+
+def test_coverage_search_returns_the_coordinate_used_for_dop():
+    constellation = np.array([[500, 0, 0], [450, 300, 0], [450, 0, 300], [300, -240, -240]],
+                             dtype=float) + [EARTH_RADIUS_KM, 0, 0]
+    positions = constellation[None, :, :]
+    matches, maximum = search_coverage(positions, 10, 0)
+    assert maximum[-1] == 4
+    assert len(matches) == 1
+    _, latitude, longitude, visible, pdop = matches[0]
+    directions, _ = observer_geometry(constellation, latitude, longitude, 0)
+    count, values = visibility_dop(directions[None, :, :], 10)
+    assert visible == count[0] == 4
+    assert pdop == pytest.approx(values[0, 0])
+    matches, maximum = search_coverage(positions[:, :3], 10, 0)
+    assert not matches
+    assert maximum[-1] == 3
+
+
+def test_manual_refresh_reports_cooldown_then_new_records(db_path, monkeypatch):
+    with database(db_path) as db:
+        initialize(db)
+        request = json.dumps({"status": "pending", "requested": utc()})
+        with db:
+            db.execute("INSERT INTO worker VALUES ('manual_refresh',?)", (request,))
+            db.execute("INSERT INTO provider_state (key,next,status) VALUES ('CelesTrak',9999999999,'Cooldown')")
+        mock_sync = Mock()
+        monkeypatch.setattr(worker, "sync", mock_sync)
+        worker.manual_refresh(db, None, None, request)
+        result = json.loads(db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()[0])
+        assert result["status"] == "cooldown"
+        assert result["next"]
+
+        def simulate_sync(db, *_):
+            with db:
+                db.execute("INSERT INTO acquisition_log (key,time,status,added) VALUES (?,?,?,?)",
+                           ("CelesTrak:64541", utc(), "OK", 1))
+        monkeypatch.setattr(worker, "sync", simulate_sync)
+        with db:
+            db.execute("UPDATE worker SET value=? WHERE key='manual_refresh'", (request,))
+        worker.manual_refresh(db, None, None, request)
+        result = json.loads(db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()[0])
+        assert result["status"] == "saved"
+        assert result["added"] == 1
+
+
+@pytest.mark.parametrize(("level", "step", "minimum"), [(6900, 1.2, 0.25), (53, -0.08, 0.01)])
+def test_manoeuvre_screen_detects_steps_and_suppresses_isolated_points(level, step, minimum):
+    epochs = pd.date_range("2026-11-01", periods=32, freq="6h", tz="UTC")
+    values = pd.Series(level, index=epochs, dtype=float)
+    values.iloc[6] += 4 * step
+    values.iloc[16:] += step
+    screened, diagnostics = screen_series(values, minimum)
+    events = screened[screened["Candidate"]]
+    assert events.index.tolist() == [epochs[16]]
+    assert events.iloc[0]["Change"] == pytest.approx(step)
+    assert not events.iloc[0]["Low confidence"]
+    assert not diagnostics["short_segments"]
+
+
+def test_manoeuvre_screen_marks_sparse_cadence_and_does_not_bridge_a_gap():
+    epochs = pd.date_range("2026-09-01", periods=20, freq="36h", tz="UTC")
+    gap_start = epochs[-1] + pd.Timedelta(days=8)
+    extra = pd.date_range(gap_start, periods=4, freq="36h")
+    observations = pd.Series([6900] * 10 + [6901] * 10 + [6920] * 4, index=epochs.append(extra))
+    screened, diagnostics = screen_series(observations, 0.25)
+    assert diagnostics["gaps"] == 1
+    assert diagnostics["short_segments"] == 1
+    assert screened[screened["Candidate"]].index.tolist() == [epochs[10]]
+    assert screened.loc[epochs[10], "Low confidence"]
+    assert screened.loc[extra, "MAD score"].isna().all()
+
+
+def test_manoeuvre_timeline_groups_adjacent_changes_in_the_same_direction():
+    epochs = pd.date_range("2026-11-01", periods=5, freq="12h", tz="UTC")
+    screened = pd.DataFrame({
+        "Candidate": [False, True, True, True, True],
+        "Earlier epoch (UTC)": [pd.NaT, epochs[0], epochs[1], epochs[2], epochs[3]],
+        "Change": [None, 1.0, 2.0, -0.5, 0.7],
+        "Low confidence": [False, False, True, False, False],
+    }, index=epochs)
+    events = group_candidates(screened)
+    assert len(events) == 3
+    assert events[0]["start"] == epochs[0]
+    assert events[0]["end"] == epochs[2]
+    assert events[0]["change"] == pytest.approx(3.0)
+    assert events[0]["low_confidence"]
+
+
+def test_same_time_orbit_check_uses_similar_intervals(monkeypatch):
+    epochs = pd.date_range("2026-11-01", periods=12, freq="12h", tz="UTC")
+    long_gap = epochs[-1] + pd.Timedelta(hours=40)
+    records = dict.fromkeys(epochs.append(pd.DatetimeIndex([long_gap])), {})
+    flagship = epochs[7]
+
+    def fake_propagate(_catalog, epoch, _record, at):
+        if pd.Timestamp(epoch) == at:
+            offset = 20 if at == flagship or at == long_gap else 1
+        else:
+            offset = 0
+        return (7000 + offset, 0, 0), (0, 7.5, 0)
+
+    monkeypatch.setattr("manoeuvres.propagate", fake_propagate)
+    result = compare_orbital_fits(101114, records, {flagship, long_gap}, set(records))
+    assert result[flagship]["Orbit check"] == "Unusual orbit mismatch"
+    assert result[flagship]["Radial (km)"] == 20
+    assert result[flagship]["Comparison intervals"] == 10
+    assert result[long_gap]["Orbit check"] == "Limited comparison data"
+    assert rtn_residual((7000, 0, 0), (0, 7.5, 0), (7001, 2, 3)) == pytest.approx([1, 2, 3])
+
+
+def test_dashboard_empty_and_populated(db_path, gp, monkeypatch):
+    app = AppTest.from_file(ROOT / "app.py", default_timeout=120)
+    app.run()
+    assert not app.exception
+    assert "No orbital records" in app.info[0].value
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            worker.ingest(db, [gp], "CelesTrak", {64541})
+            worker.ingest(db, [{**gp, "NORAD_CAT_ID": "101111", "OBJECT_NAME": "PULSAR-001",
+                                "INCLINATION": 53}], "CelesTrak", {101111})
+    app.run()
+    assert not app.exception
+    app.sidebar.radio[0].set_value("Orbital history").run()
+    assert not app.exception
+    app.sidebar.radio[0].set_value("Formation").run()
+    assert not app.exception
+    app.sidebar.radio[0].set_value("Ground tracks & passes").run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 4
+    assert any("3D DOP unavailable" in message.value for message in app.info)
+    next(item for item in app.radio if item.label == "Satellite view").set_value("3D orbit").run()
+    assert not app.exception
+    assert any("100 minutes in space" in caption.value for caption in app.caption)
+    app.sidebar.radio[0].set_value("Manoeuvre screening").run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 2
+    assert any("Low confidence" in warning.value for warning in app.warning)
+    app.sidebar.radio[0].set_value("Data acquisition").run()
+    assert not app.exception
+    launch = Mock()
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    app.button[0].click().run()
+    assert not app.exception
+    assert launch.call_args.args[0][-1] == "--refresh"
+    with database(db_path) as db:
+        request = json.loads(db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()[0])
+        assert request["status"] == "pending"
+
+
+def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
+        db_path, gp, monkeypatch, tmp_path):
+    import store
+
+    monkeypatch.setenv("XONA_PUBLIC", "1")
+    monkeypatch.setattr(store, "PUBLIC_DATABASE", tmp_path / "public.sqlite3")
+    monkeypatch.delenv("XONA_EXTERNAL_WORKER", raising=False)
+    launch = Mock()
+    launch.return_value.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    path = store.database_path()
+    assert path != db_path
+    with database(path) as db:
+        initialize(db)
+        with db:
+            worker.ingest(db, [gp], "CelesTrak", {64541})
+
+    app = AppTest.from_file(ROOT / "app.py", default_timeout=120).run()
+    assert not app.exception
+    assert not app.button
+    assert any("Stored CelesTrak records" in item.value for item in app.markdown)
+    assert launch.call_args.args[0][-1] == "--loop"
+
+    with database(path) as db:
+        with db:
+            worker.ingest(db, [gp], "Space-Track", {64541})
+    app.run()
+    assert not app.exception
+    assert any("Could not read the orbital database" in item.value for item in app.error)

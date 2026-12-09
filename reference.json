@@ -1,0 +1,9 @@
+{
+  "version": "ITU-R M.1787-6 Annex 15 (2026-02)",
+  "source": "https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1787-6-202602-I%21%21PDF-E.pdf#page=66",
+  "shells": [
+    {"altitude_km":1080,"inclination_deg":53,"planes":12,"satellites_per_plane":16},
+    {"altitude_km":1080,"inclination_deg":97,"planes":6,"satellites_per_plane":11}
+  ],
+  "signals_mhz":{"LNK1":1593.3225,"LNK2":1190.51625}
+}

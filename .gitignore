@@ -1,0 +1,15 @@
+.env
+.env.*
+!/.env.example
+.streamlit/secrets.toml
+.venv*/
+.deps/
+.test-deps/
+__pycache__/
+.pytest_cache/
+data/
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.py[cod]

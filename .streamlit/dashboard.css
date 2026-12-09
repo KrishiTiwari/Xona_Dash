@@ -1,0 +1,126 @@
+.stApp {
+    background: #0b1422;
+}
+
+[data-testid="stMainBlockContainer"] {
+    max-width: 1440px;
+    padding-top: 3.8rem;
+    padding-bottom: 3rem;
+}
+
+[data-testid="stSidebar"] {
+    border-right: 1px solid #24364d;
+}
+
+.pulsar-brand {
+    color: #eaf3fc;
+    font-size: 1.14rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin: 0.25rem 0 1.25rem;
+}
+
+.pulsar-brand::before {
+    background: #59d8d3;
+    border-radius: 50%;
+    content: "";
+    display: inline-block;
+    height: 0.55rem;
+    margin-right: 0.55rem;
+    width: 0.55rem;
+    vertical-align: 0.12rem;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label {
+    border: 1px solid transparent;
+    border-radius: 0.55rem;
+    padding: 0.5rem 0.65rem;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:hover {
+    background: #1a2940;
+}
+
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+    background: #173345;
+    border-color: #2a5761;
+}
+
+.pulsar-hero {
+    background: linear-gradient(110deg, #142438 0%, #102131 68%, #112c37 100%);
+    border: 1px solid #284056;
+    border-left: 3px solid #59d8d3;
+    border-radius: 0.8rem;
+    padding: clamp(1.05rem, 2vw, 1.7rem);
+}
+
+.pulsar-hero h1 {
+    color: #f3f8ff;
+    font-size: clamp(1.8rem, 3vw, 2.7rem);
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+    margin: 0 0 0.4rem;
+    padding: 0;
+}
+
+.pulsar-hero p {
+    color: #b9cce0;
+    font-size: 0.97rem;
+    line-height: 1.45;
+    margin: 0;
+}
+
+.st-key-data-strip [data-testid="stHorizontalBlock"] {
+    align-items: flex-start;
+}
+
+.st-key-data-strip [data-testid="stButton"] button[kind="primary"] {
+    background: #59d8d3;
+    border-color: #59d8d3;
+    color: #0b2530;
+    font-weight: 650;
+}
+
+.st-key-data-strip [data-testid="stButton"] button[kind="primary"]:hover:not(:disabled) {
+    background: #87e6e1;
+    border-color: #87e6e1;
+}
+
+[data-testid="stMetric"] {
+    background-color: #132236;
+    border-color: #284056;
+    border-radius: 0.72rem;
+}
+
+[data-testid="stMetricValue"] {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+}
+
+[data-testid="stDataFrame"],
+[data-testid="stPlotlyChart"] {
+    border: 1px solid #263a51;
+    border-radius: 0.7rem;
+    overflow: hidden;
+}
+
+[data-testid="stExpander"] details {
+    border-color: #284056;
+    border-radius: 0.65rem;
+}
+
+@media (max-width: 680px) {
+    [data-testid="stMainBlockContainer"] {
+        padding-inline: 0.9rem;
+    }
+
+    .st-key-data-strip [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap;
+        row-gap: 0.8rem;
+    }
+
+    .st-key-data-strip [data-testid="stColumn"] {
+        flex: 1 1 9rem;
+        min-width: 0;
+    }
+}

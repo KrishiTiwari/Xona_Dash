@@ -1,0 +1,8 @@
+streamlit>=1.51,<2
+plotly>=6,<7
+pandas>=2.2,<4
+numpy>=1.26,<3
+requests>=2.32,<3
+python-dotenv>=1,<2
+sgp4>=2.25,<3
+pytest>=8,<10

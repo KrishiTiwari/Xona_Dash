@@ -1,0 +1,13 @@
+.git
+.env*
+.streamlit/secrets.toml
+.venv*
+.deps
+.test-deps
+.pytest_cache
+**/__pycache__
+data
+**/*.sqlite*
+**/*.db
+**/*.db-*
+**/*.log
