@@ -311,28 +311,26 @@ def overview(metadata, data):
     shown = ["Satellite", "Role", "Freshness", "Data age (h)", "Mean altitude (km)",
              "Inclination (°)", "RAAN (°)", "Eccentricity"]
     altitude = "Mean altitude (km)"
-    table = latest.sort_values("Satellite")[shown].style.map(
-        lambda value: FRESHNESS_STYLE.get(value, ""), subset=["Freshness"])
-    st.dataframe(table, hide_index=True, width="stretch",
-                 column_config={
-                     "Data age (h)": st.column_config.NumberColumn("Age (h)", format="%.1f"),
-                     altitude: st.column_config.NumberColumn("Mean altitude (km)", format="%.1f"),
-                     "Inclination (°)": st.column_config.NumberColumn(format="%.2f"),
-                     "RAAN (°)": st.column_config.NumberColumn(format="%.2f"),
-                     "Eccentricity": st.column_config.NumberColumn(format="%.6f"),
-                 })
-    chart = px.scatter(latest, x="Inclination (°)", y=altitude, color="Satellite",
-                       color_discrete_map=COLORS, hover_data=["Role", "Freshness"],
-                       title="Altitude and inclination")
-    chart.update_traces(marker_size=12, marker_line_width=1)
-    chart.update_layout(height=350, legend_title_text=None)
-    render_chart(chart)
+    table = latest.sort_values("Satellite")[shown].rename(columns={"Data age (h)": "Age (h)"})
+    status_table = (table.style.set_uuid("orbital-status").hide(axis="index")
+                    .format({"Age (h)": "{:.1f}", altitude: "{:.1f}", "Inclination (°)": "{:.2f}",
+                             "RAAN (°)": "{:.2f}", "Eccentricity": "{:.6f}"}, escape="html", na_rep="—")
+                    .map(lambda value: FRESHNESS_STYLE.get(value, ""), subset=["Freshness"]))
+    st.html(f'<div class="pulsar-table">{status_table.to_html()}</div>')
+    if st.checkbox("Show altitude and inclination chart"):
+        chart = px.scatter(latest, x="Inclination (°)", y=altitude, color="Satellite",
+                           color_discrete_map=COLORS, hover_data=["Role", "Freshness"],
+                           title="Altitude and inclination")
+        chart.update_traces(marker_size=12, marker_line_width=1)
+        chart.update_layout(height=350, legend_title_text=None)
+        render_chart(chart)
 
     with st.expander("Catalog and source details"):
         reference_total = sum(s["planes"] * s["satellites_per_plane"] for s in REFERENCE["shells"])
         st.caption(f"{production} cataloged production spacecraft against the {reference_total}-satellite ITU reference. "
                    "Payload operational status is unverified.")
-        st.dataframe(latest[["Satellite", "NORAD ID", "Identity", EPOCH, "Providers"]], hide_index=True)
+        catalog_table = latest[["Satellite", "NORAD ID", "Identity", EPOCH, "Providers"]]
+        st.html(f'<div class="pulsar-table">{catalog_table.to_html(index=False)}</div>')
 
 
 def history(rows):
@@ -746,11 +744,25 @@ def ground_tracks(rows):
         st.dataframe(passes, hide_index=True, width="stretch")
     else:
         st.info("No passes reached the minimum elevation in this window.")
-    elevation_chart = px.line(points, x="Time (UTC)", y="Elevation (°)", title="Observer elevation")
+    title, help_button = st.columns([3, 1], vertical_alignment="center")
+    title.subheader("Observer elevation")
+    with help_button.popover("About this curve", icon=":material/info:"):
+        st.markdown(
+            "This curve shows how high the selected satellite is predicted to be "
+            "in the sky from your chosen location. 0° is the horizon, 90° is "
+            "directly overhead, and below 0° means Earth blocks your view."
+        )
+        st.markdown(
+            f"The dashboard uses a saved orbital record to predict the satellite’s position "
+            f"every **{STEP_SECONDS} seconds**, even when it is below the horizon. "
+            "Each point is a prediction. New orbital records arrive separately from data providers."
+        )
+        st.markdown("The dashed line marks your minimum elevation for counting a pass.")
+    elevation_chart = px.line(points, x="Time (UTC)", y="Elevation (°)")
     elevation_chart.add_hline(y=minimum, line_dash="dash", annotation_text="Minimum elevation")
-    elevation_chart.update_layout(height=300)
+    elevation_chart.update_layout(height=300, margin_t=20)
     render_chart(elevation_chart)
-    st.caption(f"Positions are estimated every {STEP_SECONDS} seconds. Pass start and end times are approximate.")
+    st.caption("Pass start and end times are approximate.")
     dop_view(rows, start, hours, (latitude, longitude, altitude / 1000), minimum, anchor)
 
 

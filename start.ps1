@@ -13,7 +13,7 @@ try {
     }
     $worker = Start-Process -FilePath $python -ArgumentList 'worker.py', '--loop' -WindowStyle Hidden -PassThru
     try {
-        & $python -m streamlit run app.py --server.address=127.0.0.1
+        & $python -m streamlit run app.py --server.address=127.0.0.1 --global.developmentMode=false
         if ($LASTEXITCODE -ne 0) { throw "Streamlit exited with code $LASTEXITCODE" }
     } finally {
         if (-not $worker.HasExited) { Stop-Process -InputObject $worker }

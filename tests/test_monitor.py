@@ -342,6 +342,10 @@ def test_dashboard_empty_and_populated(db_path, gp, monkeypatch):
                                 "INCLINATION": 53}], "CelesTrak", {101111})
     app.run()
     assert not app.exception
+    assert not app.get("plotly_chart")
+    app.checkbox[0].check().run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 1
     app.sidebar.radio[0].set_value("Orbital history").run()
     assert not app.exception
     app.sidebar.radio[0].set_value("Formation").run()

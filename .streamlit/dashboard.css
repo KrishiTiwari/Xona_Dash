@@ -109,6 +109,31 @@
     border-radius: 0.65rem;
 }
 
+.pulsar-table {
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid #263a51;
+    border-radius: 0.7rem;
+}
+
+.pulsar-table table {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.pulsar-table th,
+.pulsar-table td {
+    padding: 0.48rem 0.65rem;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.pulsar-table th {
+    background: #1a2c43;
+}
+
 @media (max-width: 680px) {
     [data-testid="stMainBlockContainer"] {
         padding-inline: 0.9rem;
