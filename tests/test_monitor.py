@@ -397,6 +397,7 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
     assert not app.button
     assert store.public_mode()
     assert any("Stored CelesTrak records" in item.value for item in app.markdown)
+    assert any("Snapshot updated" in item.value for item in app.markdown)
     assert launch.call_args.args[0][-1] == "--loop"
 
     with database(path) as db:
@@ -405,3 +406,27 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
     app.run()
     assert not app.exception
     assert any("Could not read the orbital database" in item.value for item in app.error)
+
+
+def test_public_snapshot_excludes_private_data_and_imports_idempotently(db_path, gp, tmp_path, monkeypatch):
+    from snapshot import publish_snapshot, read_snapshot
+
+    path = tmp_path / "snapshot.json"
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            worker.ingest(db, [{**gp, "EXTRA_FIELD": "not exported"}], "CelesTrak", {64541})
+            worker.ingest(db, [{**gp, "MEAN_MOTION": 16}], "Space-Track", {64541})
+        assert publish_snapshot(db, path) == 1
+        assert publish_snapshot(db, path) == 1
+    rows = read_snapshot(path)
+    assert float(rows[0]["elements"]["MEAN_MOTION"]) == float(gp["MEAN_MOTION"])
+    assert "EXTRA_FIELD" not in rows[0]["elements"]
+    monkeypatch.setattr(worker, "read_snapshot", lambda: rows)
+    with database(tmp_path / "public.sqlite3") as db:
+        initialize(db)
+        worker.import_public_snapshot(db)
+        worker.import_public_snapshot(db)
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 1
+        assert db.execute("SELECT provider FROM provenance").fetchone()[0] == "CelesTrak"
+        assert db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot'").fetchone()[0] == rows[0]["collected_at"]

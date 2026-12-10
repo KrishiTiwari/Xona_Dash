@@ -1,0 +1,41 @@
+name: Update CelesTrak snapshot
+
+on:
+  schedule:
+    - cron: "19 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: celestrak-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: data/snapshot.sqlite3
+          key: celestrak-provider-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: celestrak-provider-state-
+      - run: python -m pip install "requests>=2.32,<3" "python-dotenv>=1,<2"
+      - run: python snapshot.py data/snapshot.sqlite3 --refresh
+      - name: Publish updated records
+        run: |
+          if git diff --quiet -- celestrak_snapshot.json; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- celestrak_snapshot.json
+          git commit -m "Refresh CelesTrak orbital snapshot"
+          git pull --rebase origin main
+          git push origin HEAD:main

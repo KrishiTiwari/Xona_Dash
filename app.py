@@ -23,7 +23,9 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
 from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
+from snapshot import SNAPSHOT
 from store import ROOT, SATELLITES, database, database_path, initialize, public_mode, utc
+from worker import import_public_snapshot
 
 st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
 if os.environ.get("XONA_PUBLIC") != "0":
@@ -258,13 +260,14 @@ def data_status(metadata):
     source = "Stored orbital records" if latest else "No stored orbital records"
     if public_mode() and latest:
         source = "Stored CelesTrak records"
+    snapshot = worker.get("celestrak_snapshot")
     current = [row for row in metadata.get("provider_state", [])
                if row["key"] == "Space-Track:current" or row["key"].startswith("CelesTrak:")]
     successes = [pd.Timestamp(row["success"]) for row in current if row.get("success")]
     fetched = max(successes).strftime("%d %b %Y, %H:%M UTC") if successes else "Unavailable"
     epoch = pd.Timestamp(latest).strftime("%d %b %Y, %H:%M UTC") if latest else "Unavailable"
     with st.container(border=True, key="data-strip"):
-        columns = st.columns([1.25, 1, 1] if public_mode() else [1.25, 1, 1, 1], gap="small")
+        columns = st.columns([1.25, 1, 1, 1] if snapshot or not public_mode() else [1.25, 1, 1], gap="small")
         data_source, record_time, check_time = columns[:3]
         data_source.markdown(f"**{source}**")
         data_source.caption(state)
@@ -272,13 +275,17 @@ def data_status(metadata):
         record_time.caption(epoch)
         check_time.markdown("**Last successful API check**")
         check_time.caption(fetched)
-        if not public_mode():
+        if snapshot:
+            columns[3].markdown("**Snapshot updated**")
+            columns[3].caption(pd.Timestamp(snapshot).strftime("%d %b %Y, %H:%M UTC"))
+        elif not public_mode():
             with columns[3]:
                 live_refresh_control(worker)
     explain("What do these data timestamps mean?", [
         ("Stored orbital records", "The charts read saved records. A background worker checks the configured sources and saves new records when available."),
         ("Last successful API check", "When a provider last answered a request for current data. A successful check can return an orbital record we already have."),
         ("Orbital epoch", "The date and time the orbital record describes. UTC is the common time standard used on this dashboard."),
+        ("Snapshot updated", "When the newest record in the saved CelesTrak snapshot was collected. The dashboard can show snapshot records even if this server cannot reach CelesTrak."),
         ("Worker heartbeat", "A recent check-in from the background process that fetches records. This tells you whether the process was recently running."),
     ])
 
@@ -393,7 +400,7 @@ def status(metadata):
     else:
         st.warning("No recent worker heartbeat. The dashboard can display previously stored records.")
     if public_mode():
-        st.info("The hosted dashboard checks CelesTrak automatically. The history starts with records collected by this deployment.")
+        st.info("The hosted dashboard uses a saved CelesTrak snapshot and checks for newer records in the background.")
     elif worker.get("space_configured") != "True":
         st.info("Space-Track requires local credentials in .env.")
     st.metric("Stored GP records", metadata.get("record_count", 0), border=True)
@@ -889,6 +896,14 @@ def start_public_worker():
     return process
 
 
+@st.cache_resource(show_spinner=False)
+def load_public_snapshot(path, snapshot_modified):
+    """Import bundled records before waiting for the provider worker."""
+    with database(path) as db:
+        initialize(db)
+        import_public_snapshot(db)
+
+
 with st.sidebar:
     st.html('<div class="pulsar-brand">Xona Pulsar Monitor</div>')
     page = st.radio("Dashboard", list(PAGES), label_visibility="collapsed")
@@ -898,6 +913,12 @@ st.html(f'<header class="pulsar-hero"><h1>{heading}</h1><p>{description}</p></he
 
 @st.fragment(run_every=45)
 def show():
+    if public_mode() and SNAPSHOT.exists():
+        try:
+            load_public_snapshot(database_path(), SNAPSHOT.stat().st_mtime_ns)
+        except (OSError, sqlite3.Error, ValueError, KeyError):
+            logging.exception("Could not load the public CelesTrak snapshot")
+            st.warning("The saved CelesTrak snapshot is unavailable.")
     if public_mode() and os.getenv("XONA_EXTERNAL_WORKER") != "1":
         try:
             if start_public_worker().poll() is not None:

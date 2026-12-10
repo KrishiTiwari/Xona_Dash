@@ -28,6 +28,8 @@ CelesTrak supplies current orbital elements without credentials. To enable histo
 
 Ground tracks, passes, and DOP are predictions based on catalog orbital elements. Manoeuvre flags identify candidates for review.
 
+The hosted dashboard can fall back to the latest saved CelesTrak record per spacecraft. **Snapshot updated** shows when the newest saved record was collected. The **Update CelesTrak snapshot** GitHub workflow runs every two hours and preserves saved records if a fetch fails. To export the latest CelesTrak records from an existing local database, run `python snapshot.py data/xona.sqlite3`.
+
 ## Tests
 
 ```powershell

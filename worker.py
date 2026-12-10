@@ -14,6 +14,7 @@ from urllib.parse import quote
 import requests
 from dotenv import load_dotenv
 
+from snapshot import read_snapshot
 from store import ROOT, SATELLITES, database, database_path, initialize, normalize, public_mode, save, utc
 
 SPACE = "https://www.space-track.org"
@@ -190,6 +191,19 @@ def celestrak(session, satellite):
     if not {"NORAD_CAT_ID", "EPOCH", "MEAN_MOTION"} <= set(reader.fieldnames or []):
         raise ValueError("Invalid CSV header")
     return list(reader)
+
+
+def import_public_snapshot(db):
+    rows = read_snapshot()
+    if not rows:
+        return
+    updated = max(utc(row["collected_at"]) for row in rows)
+    previous = db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot'").fetchone()
+    if previous and previous["value"] >= updated:
+        return
+    with db:
+        ingest(db, [row["elements"] for row in rows], "CelesTrak", SATELLITES)
+        db.execute("INSERT OR REPLACE INTO worker VALUES ('celestrak_snapshot',?)", (updated,))
 
 
 def eligible(db, key):
