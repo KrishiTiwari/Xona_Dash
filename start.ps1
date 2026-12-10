@@ -1,7 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $originalPythonPath = $env:PYTHONPATH
+$originalPublicMode = $env:XONA_PUBLIC
 Push-Location $PSScriptRoot
 try {
+    $env:XONA_PUBLIC = '0'
     $python = 'python'
     if (Test-Path -LiteralPath '.venv\Lib\site-packages\streamlit\__init__.py') {
         $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
@@ -21,5 +23,6 @@ try {
     }
 } finally {
     $env:PYTHONPATH = $originalPythonPath
+    $env:XONA_PUBLIC = $originalPublicMode
     Pop-Location
 }

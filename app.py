@@ -26,12 +26,8 @@ from orbit import metrics, plane_separation, wrapped_difference
 from store import ROOT, SATELLITES, database, database_path, initialize, public_mode, utc
 
 st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
-if not public_mode():
-    try:
-        if st.secrets.get("XONA_PUBLIC") == "1":
-            os.environ["XONA_PUBLIC"] = "1"
-    except FileNotFoundError:
-        pass
+if os.environ.get("XONA_PUBLIC") != "0":
+    os.environ["XONA_PUBLIC"] = "1"
 st.html(f"<style>{(ROOT / '.streamlit' / 'dashboard.css').read_text(encoding='utf-8')}</style>")
 REFERENCE = json.loads((ROOT / "reference.json").read_text())
 COLORS = dict(zip((entry["name"] for entry in SATELLITES.values()),

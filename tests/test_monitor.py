@@ -27,6 +27,7 @@ from store import ROOT, database, initialize, normalize, utc
 def db_path(tmp_path, monkeypatch):
     path = tmp_path / "test.sqlite3"
     monkeypatch.setenv("XONA_DB", str(path))
+    monkeypatch.setenv("XONA_PUBLIC", "0")
     return path
 
 
@@ -390,9 +391,11 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
         with db:
             worker.ingest(db, [gp], "CelesTrak", {64541})
 
+    monkeypatch.delenv("XONA_PUBLIC")
     app = AppTest.from_file(ROOT / "app.py", default_timeout=120).run()
     assert not app.exception
     assert not app.button
+    assert store.public_mode()
     assert any("Stored CelesTrak records" in item.value for item in app.markdown)
     assert launch.call_args.args[0][-1] == "--loop"
 
