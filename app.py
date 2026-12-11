@@ -6,6 +6,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -28,7 +29,20 @@ from store import ROOT, SATELLITES, database, database_path, initialize, public_
 from worker import import_public_snapshot
 
 st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
-if os.environ.get("XONA_PUBLIC") != "0":
+try:
+    hosted_credentials = st.secrets.get("space_track")
+except FileNotFoundError:
+    hosted_credentials = None
+
+hosted_user = hosted_credentials.get("user") if isinstance(hosted_credentials, Mapping) else None
+hosted_password = hosted_credentials.get("password") if isinstance(hosted_credentials, Mapping) else None
+private_host = bool(isinstance(hosted_user, str) and hosted_user.strip()
+                    and isinstance(hosted_password, str) and hosted_password)
+if private_host:
+    os.environ.update(XONA_PUBLIC="0", SPACETRACK_USER=hosted_user.strip(),
+                      SPACETRACK_PASSWORD=hosted_password)
+    os.environ.setdefault("XONA_DB", str(ROOT / "data" / "xona-hosted.sqlite3"))
+elif os.environ.get("XONA_PUBLIC") != "0":
     os.environ["XONA_PUBLIC"] = "1"
 st.html(f"<style>{(ROOT / '.streamlit' / 'dashboard.css').read_text(encoding='utf-8')}</style>")
 REFERENCE = json.loads((ROOT / "reference.json").read_text())
@@ -276,9 +290,10 @@ def data_status(metadata):
         check_time.markdown("**Last successful API check**")
         check_time.caption(fetched)
         if snapshot:
-            columns[3].markdown("**Snapshot updated**")
-            columns[3].caption(pd.Timestamp(snapshot).strftime("%d %b %Y, %H:%M UTC"))
-        elif not public_mode():
+            snapshot_column = columns[3] if public_mode() else record_time
+            snapshot_column.markdown("**Snapshot updated**")
+            snapshot_column.caption(pd.Timestamp(snapshot).strftime("%d %b %Y, %H:%M UTC"))
+        if not public_mode():
             with columns[3]:
                 live_refresh_control(worker)
     explain("What do these data timestamps mean?", [
@@ -339,6 +354,8 @@ def overview(metadata, data):
 def history(rows):
     if not rows:
         return
+    if public_mode():
+        st.caption("This view uses the public CelesTrak archive. Its date range grows as new records arrive.")
     spacecraft = {row["satellite"]: row for row in rows}
     selected = st.multiselect("Satellites", list(spacecraft), default=list(spacecraft),
                               format_func=lambda catalog_id: spacecraft[catalog_id]["name"])
@@ -399,7 +416,9 @@ def status(metadata):
         st.success(f"Recent worker heartbeat at {heartbeat}")
     else:
         st.warning("No recent worker heartbeat. The dashboard can display previously stored records.")
-    if public_mode():
+    if private_host:
+        st.info("This deployment checks Space-Track and builds orbital history in the background. The checkpoints below show how far each import has progressed.")
+    elif public_mode():
         st.info("The hosted dashboard uses a saved CelesTrak snapshot and checks for newer records in the background.")
     elif worker.get("space_configured") != "True":
         st.info("Space-Track requires local credentials in .env.")
@@ -778,6 +797,8 @@ def fit_evidence(catalog_id, history_records, flagged_epochs, scored_epochs):
 def manoeuvres(rows):
     if not rows:
         return
+    if public_mode():
+        st.caption("Screening uses saved CelesTrak records. A satellite can have a current orbit while its history is still too short to score.")
     spacecraft = {row["satellite"]: row["name"] for row in rows}
     catalog_id = st.selectbox("Satellite", list(spacecraft), format_func=spacecraft.__getitem__)
     explain("How manoeuvre screening works", [
@@ -890,14 +911,15 @@ def manoeuvres(rows):
 
 
 @st.cache_resource(show_spinner=False)
-def start_public_worker():
-    process = subprocess.Popen([sys.executable, "-u", str(ROOT / "worker.py"), "--loop"], cwd=ROOT)
+def start_hosted_worker(db_path):
+    process = subprocess.Popen([sys.executable, "-u", str(ROOT / "worker.py"), "--loop"],
+                               cwd=ROOT, env={**os.environ, "XONA_DB": str(db_path)})
     atexit.register(process.terminate)
     return process
 
 
 @st.cache_resource(show_spinner=False)
-def load_public_snapshot(path, snapshot_modified):
+def load_hosted_snapshot(path, snapshot_modified):
     """Import bundled records before waiting for the provider worker."""
     with database(path) as db:
         initialize(db)
@@ -913,15 +935,18 @@ st.html(f'<header class="pulsar-hero"><h1>{heading}</h1><p>{description}</p></he
 
 @st.fragment(run_every=45)
 def show():
-    if public_mode() and SNAPSHOT.exists():
+    if hosted_credentials is not None and not private_host:
+        st.error("Space-Track settings are incomplete. Add both user and password under [space_track] in Streamlit Secrets.")
+    hosted = public_mode() or private_host
+    if hosted and SNAPSHOT.exists():
         try:
-            load_public_snapshot(database_path(), SNAPSHOT.stat().st_mtime_ns)
+            load_hosted_snapshot(database_path(), SNAPSHOT.stat().st_mtime_ns)
         except (OSError, sqlite3.Error, ValueError, KeyError):
             logging.exception("Could not load the public CelesTrak snapshot")
             st.warning("The saved CelesTrak snapshot is unavailable.")
-    if public_mode() and os.getenv("XONA_EXTERNAL_WORKER") != "1":
+    if hosted and os.getenv("XONA_EXTERNAL_WORKER") != "1":
         try:
-            if start_public_worker().poll() is not None:
+            if start_hosted_worker(database_path()).poll() is not None:
                 st.warning("Automatic data collection has stopped. Stored records remain available.")
         except OSError:
             logging.exception("Could not start the public acquisition worker")
@@ -936,7 +961,7 @@ def show():
     if not metadata.get("latest_epoch"):
         st.info("No orbital records have been acquired. " +
                 ("The dashboard will show data once the background check saves its first records."
-                 if public_mode() else "Start the acquisition worker to populate the database."))
+                 if hosted else "Start the acquisition worker to populate the database."))
     if page == "Overview":
         overview(metadata, frame(rows, add_freshness=True))
     elif page == "Orbital history":

@@ -386,10 +386,6 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
     monkeypatch.setattr(subprocess, "Popen", launch)
     path = store.database_path()
     assert path != db_path
-    with database(path) as db:
-        initialize(db)
-        with db:
-            worker.ingest(db, [gp], "CelesTrak", {64541})
 
     monkeypatch.delenv("XONA_PUBLIC")
     app = AppTest.from_file(ROOT / "app.py", default_timeout=120).run()
@@ -399,6 +395,13 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
     assert any("Stored CelesTrak records" in item.value for item in app.markdown)
     assert any("Snapshot updated" in item.value for item in app.markdown)
     assert launch.call_args.args[0][-1] == "--loop"
+    for page in ("Orbital history", "Formation", "Ground tracks & passes",
+                 "Manoeuvre screening", "Data acquisition"):
+        app.sidebar.radio[0].set_value(page).run()
+        assert not app.exception, page
+    with database(path) as db:
+        assert db.execute("SELECT count(DISTINCT satellite) FROM elements").fetchone()[0] == 7
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] > 7
 
     with database(path) as db:
         with db:
@@ -430,3 +433,25 @@ def test_public_snapshot_excludes_private_data_and_imports_idempotently(db_path,
         assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 1
         assert db.execute("SELECT provider FROM provenance").fetchone()[0] == "CelesTrak"
         assert db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot'").fetchone()[0] == rows[0]["collected_at"]
+        earlier = pd.Timestamp(gp["EPOCH"]) - pd.Timedelta(hours=2)
+        rows.append({"collected_at": rows[0]["collected_at"],
+                     "elements": {**rows[0]["elements"], "EPOCH": earlier.isoformat()}})
+        worker.import_public_snapshot(db)
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 2
+
+
+def test_authenticated_host_enables_worker_and_manual_refresh(db_path, monkeypatch):
+    monkeypatch.setenv("SPACETRACK_USER", "")
+    monkeypatch.setenv("SPACETRACK_PASSWORD", "")
+    monkeypatch.delenv("XONA_EXTERNAL_WORKER", raising=False)
+    launch = Mock()
+    launch.return_value.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    app = AppTest.from_file(ROOT / "app.py", default_timeout=120)
+    app.secrets["space_track"] = {"user": "test-user", "password": "test-password"}
+    app.run()
+    assert not app.exception
+    assert launch.call_args.args[0][-1] == "--loop"
+    assert launch.call_args.kwargs["env"]["SPACETRACK_USER"] == "test-user"
+    assert launch.call_args.kwargs["env"]["SPACETRACK_PASSWORD"] == "test-password"
+    assert any(button.label == "Fetch latest data" for button in app.button)

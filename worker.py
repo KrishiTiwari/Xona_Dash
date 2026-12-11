@@ -1,6 +1,7 @@
 """The sole process allowed to issue orbital data requests."""
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
@@ -197,13 +198,15 @@ def import_public_snapshot(db):
     rows = read_snapshot()
     if not rows:
         return
-    updated = max(utc(row["collected_at"]) for row in rows)
-    previous = db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot'").fetchone()
-    if previous and previous["value"] >= updated:
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    previous = db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot_digest'").fetchone()
+    if previous and previous["value"] == digest:
         return
+    updated = max(utc(row["collected_at"]) for row in rows)
     with db:
         ingest(db, [row["elements"] for row in rows], "CelesTrak", SATELLITES)
-        db.execute("INSERT OR REPLACE INTO worker VALUES ('celestrak_snapshot',?)", (updated,))
+        db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
+                       [("celestrak_snapshot", updated), ("celestrak_snapshot_digest", digest)])
 
 
 def eligible(db, key):

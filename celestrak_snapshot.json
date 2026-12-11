@@ -1,5 +1,77 @@
 [
   {
+    "collected_at": "2026-12-07T09:11:09.867312+00:00",
+    "elements": {
+      "MEAN_MOTION": "15.21138161",
+      "ECCENTRICITY": ".0001938",
+      "INCLINATION": "97.4850",
+      "RA_OF_ASC_NODE": "93.8399",
+      "ARG_OF_PERICENTER": "329.1168",
+      "MEAN_ANOMALY": "30.9954",
+      "BSTAR": ".16019E-3",
+      "MEAN_MOTION_DOT": ".3496E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "64541",
+      "EPOCH": "2026-12-06T13:17:30.981120",
+      "OBJECT_NAME": "PULSAR-0",
+      "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:51:53.336270+00:00",
+    "elements": {
+      "MEAN_MOTION": "15.21147838",
+      "ECCENTRICITY": ".0001863",
+      "INCLINATION": "97.4853",
+      "RA_OF_ASC_NODE": "95.3437",
+      "ARG_OF_PERICENTER": "321.1054",
+      "MEAN_ANOMALY": "39.0047",
+      "BSTAR": ".1527E-3",
+      "MEAN_MOTION_DOT": ".333E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "64541",
+      "EPOCH": "2026-12-08T01:36:13.017312",
+      "OBJECT_NAME": "PULSAR-0",
+      "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:09.713730+00:00",
+    "elements": {
+      "MEAN_MOTION": "15.21152722",
+      "ECCENTRICITY": ".00017622",
+      "INCLINATION": "97.4851",
+      "RA_OF_ASC_NODE": "96.0628",
+      "ARG_OF_PERICENTER": "316.9769",
+      "MEAN_ANOMALY": "43.1329",
+      "BSTAR": ".1487214E-3",
+      "MEAN_MOTION_DOT": ".3242E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "64541",
+      "EPOCH": "2026-12-08T18:58:11.922528",
+      "OBJECT_NAME": "PULSAR-0",
+      "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T12:51:15.152868+00:00",
+    "elements": {
+      "MEAN_MOTION": "15.21154926",
+      "ECCENTRICITY": ".00017307",
+      "INCLINATION": "97.4850",
+      "RA_OF_ASC_NODE": "96.5204",
+      "ARG_OF_PERICENTER": "314.2820",
+      "MEAN_ANOMALY": "45.8273",
+      "BSTAR": ".13749615E-3",
+      "MEAN_MOTION_DOT": ".2992E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "64541",
+      "EPOCH": "2026-12-09T06:01:16.607424",
+      "OBJECT_NAME": "PULSAR-0",
+      "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
     "collected_at": "2026-12-10T05:00:52.843243+00:00",
     "elements": {
       "MEAN_MOTION": "15.21158607",
@@ -15,6 +87,78 @@
       "EPOCH": "2026-12-09T20:13:48.237888",
       "OBJECT_NAME": "PULSAR-0",
       "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
+    "collected_at": "2026-12-07T09:11:10.320581+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92917622",
+      "ECCENTRICITY": ".0008384",
+      "INCLINATION": "52.9878",
+      "RA_OF_ASC_NODE": "114.8844",
+      "ARG_OF_PERICENTER": "34.1331",
+      "MEAN_ANOMALY": "326.0189",
+      "BSTAR": ".10096689E-3",
+      "MEAN_MOTION_DOT": ".808E-5",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101111",
+      "EPOCH": "2026-12-06T16:51:24.564096",
+      "OBJECT_NAME": "PULSAR-01",
+      "OBJECT_ID": "2026-237A"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:51:54.259977+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92920095",
+      "ECCENTRICITY": ".00082862",
+      "INCLINATION": "52.9873",
+      "RA_OF_ASC_NODE": "110.7566",
+      "ARG_OF_PERICENTER": "35.9677",
+      "MEAN_ANOMALY": "324.1861",
+      "BSTAR": ".10897674E-3",
+      "MEAN_MOTION_DOT": ".892E-5",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101111",
+      "EPOCH": "2026-12-07T15:21:02.402496",
+      "OBJECT_NAME": "PULSAR-01",
+      "OBJECT_ID": "2026-237A"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:11.679794+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92925086",
+      "ECCENTRICITY": ".00084644",
+      "INCLINATION": "52.9886",
+      "RA_OF_ASC_NODE": "105.7468",
+      "ARG_OF_PERICENTER": "39.3660",
+      "MEAN_ANOMALY": "320.7936",
+      "BSTAR": ".16020654E-3",
+      "MEAN_MOTION_DOT": ".1429E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101111",
+      "EPOCH": "2026-12-08T18:39:52.456608",
+      "OBJECT_NAME": "PULSAR-01",
+      "OBJECT_ID": "2026-237A"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T12:51:17.964430+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92926467",
+      "ECCENTRICITY": ".00085074",
+      "INCLINATION": "52.9889",
+      "RA_OF_ASC_NODE": "103.3892",
+      "ARG_OF_PERICENTER": "40.9244",
+      "MEAN_ANOMALY": "319.2375",
+      "BSTAR": ".1506792E-3",
+      "MEAN_MOTION_DOT": ".133E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101111",
+      "EPOCH": "2026-12-09T07:31:05.356416",
+      "OBJECT_NAME": "PULSAR-01",
+      "OBJECT_ID": "2026-237A"
     }
   },
   {
@@ -36,6 +180,78 @@
     }
   },
   {
+    "collected_at": "2026-12-07T09:11:14.336294+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93076884",
+      "ECCENTRICITY": ".00079138",
+      "INCLINATION": "52.9821",
+      "RA_OF_ASC_NODE": "114.8480",
+      "ARG_OF_PERICENTER": "30.2103",
+      "MEAN_ANOMALY": "329.9334",
+      "BSTAR": ".17301244E-3",
+      "MEAN_MOTION_DOT": ".157E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101112",
+      "EPOCH": "2026-12-06T16:46:09.468480",
+      "OBJECT_NAME": "PULSAR-02",
+      "OBJECT_ID": "2026-237B"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:51:58.341516+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93080461",
+      "ECCENTRICITY": ".00079928",
+      "INCLINATION": "52.9822",
+      "RA_OF_ASC_NODE": "110.7203",
+      "ARG_OF_PERICENTER": "32.6281",
+      "MEAN_ANOMALY": "327.5194",
+      "BSTAR": ".18066929E-3",
+      "MEAN_MOTION_DOT": ".1651E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101112",
+      "EPOCH": "2026-12-07T15:15:38.723904",
+      "OBJECT_NAME": "PULSAR-02",
+      "OBJECT_ID": "2026-237B"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:15.694458+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93084780",
+      "ECCENTRICITY": ".00081228",
+      "INCLINATION": "52.9819",
+      "RA_OF_ASC_NODE": "105.7083",
+      "ARG_OF_PERICENTER": "35.5747",
+      "MEAN_ANOMALY": "324.5775",
+      "BSTAR": ".18197252E-3",
+      "MEAN_MOTION_DOT": ".1665E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101112",
+      "EPOCH": "2026-12-08T18:34:18.225984",
+      "OBJECT_NAME": "PULSAR-02",
+      "OBJECT_ID": "2026-237B"
+    }
+  },
+  {
+    "collected_at": "2026-12-10T05:00:57.452308+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93088288",
+      "ECCENTRICITY": ".0008212",
+      "INCLINATION": "52.9834",
+      "RA_OF_ASC_NODE": "101.8760",
+      "ARG_OF_PERICENTER": "39.1592",
+      "MEAN_ANOMALY": "320.9984",
+      "BSTAR": ".17956585E-3",
+      "MEAN_MOTION_DOT": ".164E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101112",
+      "EPOCH": "2026-12-09T15:27:23.499072",
+      "OBJECT_NAME": "PULSAR-02",
+      "OBJECT_ID": "2026-237B"
+    }
+  },
+  {
     "collected_at": "2026-12-10T13:12:29.466191+00:00",
     "elements": {
       "MEAN_MOTION": "14.93090940",
@@ -51,6 +267,60 @@
       "EPOCH": "2026-12-10T07:31:18.191136",
       "OBJECT_NAME": "PULSAR-02",
       "OBJECT_ID": "2026-237B"
+    }
+  },
+  {
+    "collected_at": "2026-12-07T09:11:18.388981+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92069777",
+      "ECCENTRICITY": ".00084095",
+      "INCLINATION": "52.9851",
+      "RA_OF_ASC_NODE": "119.0908",
+      "ARG_OF_PERICENTER": "42.8504",
+      "MEAN_ANOMALY": "317.3132",
+      "BSTAR": ".14821447E-3",
+      "MEAN_MOTION_DOT": ".1272E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101113",
+      "EPOCH": "2026-12-05T18:42:50.645376",
+      "OBJECT_NAME": "PULSAR-03",
+      "OBJECT_ID": "2026-237C"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:52:04.782345+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92076784",
+      "ECCENTRICITY": ".0008518",
+      "INCLINATION": "52.9859",
+      "RA_OF_ASC_NODE": "112.0213",
+      "ARG_OF_PERICENTER": "47.1760",
+      "MEAN_ANOMALY": "312.9937",
+      "BSTAR": ".20735237E-3",
+      "MEAN_MOTION_DOT": ".188E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101113",
+      "EPOCH": "2026-12-07T09:17:48.686784",
+      "OBJECT_NAME": "PULSAR-03",
+      "OBJECT_ID": "2026-237C"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:19.716531+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92080878",
+      "ECCENTRICITY": ".00085637",
+      "INCLINATION": "52.9859",
+      "RA_OF_ASC_NODE": "106.7192",
+      "ARG_OF_PERICENTER": "50.1579",
+      "MEAN_ANOMALY": "310.0155",
+      "BSTAR": ".19666761E-3",
+      "MEAN_MOTION_DOT": ".177E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101113",
+      "EPOCH": "2026-12-08T14:14:01.838976",
+      "OBJECT_NAME": "PULSAR-03",
+      "OBJECT_ID": "2026-237C"
     }
   },
   {
@@ -72,6 +342,78 @@
     }
   },
   {
+    "collected_at": "2026-12-07T09:11:22.473630+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.91140146",
+      "ECCENTRICITY": ".00072145",
+      "INCLINATION": "52.9856",
+      "RA_OF_ASC_NODE": "120.9995",
+      "ARG_OF_PERICENTER": "43.8003",
+      "MEAN_ANOMALY": "316.3549",
+      "BSTAR": ".12869175E-3",
+      "MEAN_MOTION_DOT": ".1044E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101114",
+      "EPOCH": "2026-12-05T09:40:39.610272",
+      "OBJECT_NAME": "PULSAR-04",
+      "OBJECT_ID": "2026-237D"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:23.756706+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.91076833",
+      "ECCENTRICITY": ".00072724",
+      "INCLINATION": "52.9859",
+      "RA_OF_ASC_NODE": "105.6903",
+      "ARG_OF_PERICENTER": "49.0566",
+      "MEAN_ANOMALY": "311.1044",
+      "BSTAR": ".11747291E-3",
+      "MEAN_MOTION_DOT": ".93E-5",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101114",
+      "EPOCH": "2026-12-08T21:19:53.614272",
+      "OBJECT_NAME": "PULSAR-04",
+      "OBJECT_ID": "2026-237D"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T12:51:28.985003+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.91077474",
+      "ECCENTRICITY": ".00073248",
+      "INCLINATION": "52.9849",
+      "RA_OF_ASC_NODE": "103.9301",
+      "ARG_OF_PERICENTER": "50.3367",
+      "MEAN_ANOMALY": "309.8259",
+      "BSTAR": ".11352866E-3",
+      "MEAN_MOTION_DOT": ".89E-5",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101114",
+      "EPOCH": "2026-12-09T06:59:01.392576",
+      "OBJECT_NAME": "PULSAR-04",
+      "OBJECT_ID": "2026-237D"
+    }
+  },
+  {
+    "collected_at": "2026-12-10T05:01:08.260522+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.91080336",
+      "ECCENTRICITY": ".00071328",
+      "INCLINATION": "52.9856",
+      "RA_OF_ASC_NODE": "102.4592",
+      "ARG_OF_PERICENTER": "52.0476",
+      "MEAN_ANOMALY": "308.1149",
+      "BSTAR": ".20658956E-3",
+      "MEAN_MOTION_DOT": ".1822E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101114",
+      "EPOCH": "2026-12-09T15:01:37.692480",
+      "OBJECT_NAME": "PULSAR-04",
+      "OBJECT_ID": "2026-237D"
+    }
+  },
+  {
     "collected_at": "2026-12-10T13:12:37.467333+00:00",
     "elements": {
       "MEAN_MOTION": "14.91083302",
@@ -90,6 +432,78 @@
     }
   },
   {
+    "collected_at": "2026-12-07T09:11:30.609635+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93039091",
+      "ECCENTRICITY": ".00078794",
+      "INCLINATION": "52.9881",
+      "RA_OF_ASC_NODE": "114.8770",
+      "ARG_OF_PERICENTER": "35.1205",
+      "MEAN_ANOMALY": "325.0295",
+      "BSTAR": ".15611928E-3",
+      "MEAN_MOTION_DOT": ".1391E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101126",
+      "EPOCH": "2026-12-06T16:49:15.053088",
+      "OBJECT_NAME": "PTS-2",
+      "OBJECT_ID": "2026-237R"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:52:14.425848+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93041692",
+      "ECCENTRICITY": ".00079948",
+      "INCLINATION": "52.9884",
+      "RA_OF_ASC_NODE": "110.7500",
+      "ARG_OF_PERICENTER": "37.8411",
+      "MEAN_ANOMALY": "322.3132",
+      "BSTAR": ".15596322E-3",
+      "MEAN_MOTION_DOT": ".139E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101126",
+      "EPOCH": "2026-12-07T15:18:46.464192",
+      "OBJECT_NAME": "PTS-2",
+      "OBJECT_ID": "2026-237R"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:31.686985+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93044821",
+      "ECCENTRICITY": ".00080773",
+      "INCLINATION": "52.9891",
+      "RA_OF_ASC_NODE": "105.7394",
+      "ARG_OF_PERICENTER": "40.6200",
+      "MEAN_ANOMALY": "319.5383",
+      "BSTAR": ".14976902E-3",
+      "MEAN_MOTION_DOT": ".1324E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101126",
+      "EPOCH": "2026-12-08T18:37:28.642944",
+      "OBJECT_NAME": "PTS-2",
+      "OBJECT_ID": "2026-237R"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T12:51:37.027183+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.93045805",
+      "ECCENTRICITY": ".00080795",
+      "INCLINATION": "52.9892",
+      "RA_OF_ASC_NODE": "104.5603",
+      "ARG_OF_PERICENTER": "41.5998",
+      "MEAN_ANOMALY": "318.5598",
+      "BSTAR": ".15131847E-3",
+      "MEAN_MOTION_DOT": ".1341E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101126",
+      "EPOCH": "2026-12-09T01:03:03.216672",
+      "OBJECT_NAME": "PTS-2",
+      "OBJECT_ID": "2026-237R"
+    }
+  },
+  {
     "collected_at": "2026-12-10T05:01:13.841170+00:00",
     "elements": {
       "MEAN_MOTION": "14.93047564",
@@ -105,6 +519,96 @@
       "EPOCH": "2026-12-09T15:30:35.999136",
       "OBJECT_NAME": "PTS-2",
       "OBJECT_ID": "2026-237R"
+    }
+  },
+  {
+    "collected_at": "2026-12-07T09:11:26.450839+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92766379",
+      "ECCENTRICITY": ".00073306",
+      "INCLINATION": "52.9869",
+      "RA_OF_ASC_NODE": "115.2250",
+      "ARG_OF_PERICENTER": "46.4817",
+      "MEAN_ANOMALY": "313.6773",
+      "BSTAR": ".35171209E-3",
+      "MEAN_MOTION_DOT": ".3424E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101137",
+      "EPOCH": "2026-12-06T15:26:43.381824",
+      "OBJECT_NAME": "PTS-1",
+      "OBJECT_ID": "2026-237AC"
+    }
+  },
+  {
+    "collected_at": "2026-12-08T08:52:10.219496+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92773427",
+      "ECCENTRICITY": ".00073789",
+      "INCLINATION": "52.9872",
+      "RA_OF_ASC_NODE": "111.3935",
+      "ARG_OF_PERICENTER": "48.3737",
+      "MEAN_ANOMALY": "311.7876",
+      "BSTAR": ".3649257E-3",
+      "MEAN_MOTION_DOT": ".3563E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101137",
+      "EPOCH": "2026-12-07T12:20:04.631136",
+      "OBJECT_NAME": "PTS-1",
+      "OBJECT_ID": "2026-237AC"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T05:27:27.695548+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92789339",
+      "ECCENTRICITY": ".00074622",
+      "INCLINATION": "52.9884",
+      "RA_OF_ASC_NODE": "105.7941",
+      "ARG_OF_PERICENTER": "53.8177",
+      "MEAN_ANOMALY": "306.3495",
+      "BSTAR": ".434339E-3",
+      "MEAN_MOTION_DOT": ".429E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101137",
+      "EPOCH": "2026-12-08T18:51:52.987680",
+      "OBJECT_NAME": "PTS-1",
+      "OBJECT_ID": "2026-237AC"
+    }
+  },
+  {
+    "collected_at": "2026-12-09T12:51:33.248462+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92792553",
+      "ECCENTRICITY": ".00074885",
+      "INCLINATION": "52.9882",
+      "RA_OF_ASC_NODE": "104.6154",
+      "ARG_OF_PERICENTER": "53.4951",
+      "MEAN_ANOMALY": "306.6720",
+      "BSTAR": ".44872656E-3",
+      "MEAN_MOTION_DOT": ".4441E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101137",
+      "EPOCH": "2026-12-09T01:17:31.494336",
+      "OBJECT_NAME": "PTS-1",
+      "OBJECT_ID": "2026-237AC"
+    }
+  },
+  {
+    "collected_at": "2026-12-10T05:01:09.445727+00:00",
+    "elements": {
+      "MEAN_MOTION": "14.92798018",
+      "ECCENTRICITY": ".00074932",
+      "INCLINATION": "52.9883",
+      "RA_OF_ASC_NODE": "101.9631",
+      "ARG_OF_PERICENTER": "54.8629",
+      "MEAN_ANOMALY": "305.3055",
+      "BSTAR": ".44079918E-3",
+      "MEAN_MOTION_DOT": ".4359E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "101137",
+      "EPOCH": "2026-12-09T15:45:13.030848",
+      "OBJECT_NAME": "PTS-1",
+      "OBJECT_ID": "2026-237AC"
     }
   },
   {
