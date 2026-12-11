@@ -1,4 +1,4 @@
-streamlit>=1.51,<2
+streamlit==1.68.0
 plotly>=6,<7
 pandas>=2.2,<4
 numpy>=1.26,<3
