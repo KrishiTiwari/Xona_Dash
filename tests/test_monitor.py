@@ -455,3 +455,19 @@ def test_authenticated_host_enables_worker_and_manual_refresh(db_path, monkeypat
     assert launch.call_args.kwargs["env"]["SPACETRACK_USER"] == "test-user"
     assert launch.call_args.kwargs["env"]["SPACETRACK_PASSWORD"] == "test-password"
     assert any(button.label == "Fetch latest data" for button in app.button)
+
+
+def test_space_track_timeout_identifies_request_stage():
+    from requests import ConnectTimeout
+
+    session = Mock()
+    session.post.side_effect = ConnectTimeout("private transport detail")
+    client = worker.SpaceTrack(session, "test-user", "test-password")
+    with pytest.raises(worker.ProviderError, match=r"^Space-Track login: ConnectTimeout$"):
+        client.query("gp", {})
+
+    client.authenticated = True
+    session.get.side_effect = ConnectTimeout("private transport detail")
+    with pytest.raises(worker.ProviderError, match=r"^Space-Track gp_history query: ConnectTimeout$"):
+        client.query("gp_history", {})
+    assert not client.authenticated

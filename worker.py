@@ -54,9 +54,14 @@ class SpaceTrack:
 
     def query(self, kind, predicates):
         if not self.authenticated:
-            response = checked(self.session.post(
-                SPACE + "/ajaxauth/login", data={"identity": self.user, "password": self.password},
-                timeout=25, allow_redirects=False))
+            try:
+                response = checked(self.session.post(
+                    SPACE + "/ajaxauth/login", data={"identity": self.user, "password": self.password},
+                    timeout=25, allow_redirects=False))
+            except requests.RequestException as error:
+                raise ProviderError(f"Space-Track login: {type(error).__name__}") from error
+            except ProviderError as error:
+                raise ProviderError(f"Space-Track login: {error}", error.delay) from error
             if "Failed" in response.text or not self.session.cookies:
                 raise ProviderError("Authentication rejected", 3600)
             self.authenticated = True
@@ -65,9 +70,10 @@ class SpaceTrack:
             parts = [f"{key}/{quote(str(value), safe=',<>')}" for key, value in predicates.items()]
             url = f"{SPACE}/basicspacedata/query/class/{kind}/" + "/".join(parts) + "/format/json"
             payload = checked(self.session.get(url, timeout=45, allow_redirects=False)).json()
-        except ProviderError:
+        except (ProviderError, requests.RequestException) as error:
             self.authenticated = False
-            raise
+            detail = str(error) if isinstance(error, ProviderError) else type(error).__name__
+            raise ProviderError(f"Space-Track {kind} query: {detail}", getattr(error, "delay", 0)) from error
         if not isinstance(payload, list) or any(not isinstance(row, dict) for row in payload):
             raise ProviderError(f"Space-Track {kind} response did not contain a list of records")
         return payload
@@ -225,6 +231,10 @@ def paced(db, key):
 def sync(db, space, public, discovery=False):
     ids = ",".join(map(str, SATELLITES))
     if space:
+        paced(db, "Space-Track")
+        acquire(db, "Space-Track:current", 3600, lambda: space.query(
+            "gp", {"NORAD_CAT_ID": ids, "DECAY_DATE": "null-val", "EPOCH": ">now-10"}),
+                lambda rows: ingest(db, rows, "Space-Track", SATELLITES))
         if discovery and datetime.now(UTC).hour >= 17:
             for kind, predicates in (
                 ("satcat", {"NORAD_CAT_ID": ids}),
@@ -234,10 +244,6 @@ def sync(db, space, public, discovery=False):
                 acquire(db, f"Space-Track:{kind}", 86400,
                         lambda: space.query(kind, predicates),
                         lambda rows: catalog(db, rows))
-        paced(db, "Space-Track")
-        acquire(db, "Space-Track:current", 3600, lambda: space.query(
-            "gp", {"NORAD_CAT_ID": ids, "DECAY_DATE": "null-val", "EPOCH": ">now-10"}),
-                lambda rows: ingest(db, rows, "Space-Track", SATELLITES))
     for satellite in SATELLITES:
         paced(db, "CelesTrak")
         if not eligible(db, "CelesTrak"):

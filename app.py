@@ -418,6 +418,12 @@ def status(metadata):
         st.warning("No recent worker heartbeat. The dashboard can display previously stored records.")
     if private_host:
         st.info("This deployment checks Space-Track and builds orbital history in the background. The checkpoints below show how far each import has progressed.")
+        attempted = [row for row in metadata.get("provider_state", [])
+                     if row["key"].startswith("Space-Track:") and row["attempted"]]
+        if attempted:
+            last_attempt = max(attempted, key=lambda row: row["attempted"])
+            if last_attempt["status"] not in {"OK", "No records", "Running"}:
+                st.warning(f"Latest Space-Track error · {last_attempt['status']}")
     elif public_mode():
         st.info("The hosted dashboard uses a saved CelesTrak snapshot and checks for newer records in the background.")
     elif worker.get("space_configured") != "True":
