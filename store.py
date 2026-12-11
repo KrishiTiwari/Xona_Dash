@@ -11,6 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PUBLIC_DATABASE = ROOT / "data" / "xona-public.sqlite3"
 SATELLITES = {s["id"]: s for s in json.loads((ROOT / "satellites.json").read_text())}
+EXPERIMENT_ID = 55053
+EXPERIMENT_NAME = "EOSSAT1"
+EXPERIMENT_LAUNCH = "2023-01-03"
 FIELDS = ("MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE",
           "ARG_OF_PERICENTER", "MEAN_ANOMALY", "BSTAR", "MEAN_MOTION_DOT",
           "MEAN_MOTION_DDOT")
@@ -45,7 +48,20 @@ CREATE TABLE IF NOT EXISTS history_downloads (
     PRIMARY KEY (satellite, start_date, end_date)
 );
 CREATE TABLE IF NOT EXISTS worker (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-PRAGMA user_version=2;
+CREATE TABLE IF NOT EXISTS experimental_elements (
+    epoch TEXT NOT NULL, omm TEXT NOT NULL, provider TEXT NOT NULL, ingested TEXT NOT NULL,
+    PRIMARY KEY (epoch, omm, provider)
+);
+CREATE TABLE IF NOT EXISTS experimental_targets (
+    satellite INTEGER PRIMARY KEY, name TEXT NOT NULL, through_date TEXT, queued_at TEXT
+);
+CREATE TABLE IF NOT EXISTS experimental_records (
+    satellite INTEGER NOT NULL REFERENCES experimental_targets(satellite),
+    epoch TEXT NOT NULL, omm TEXT NOT NULL, provider TEXT NOT NULL, ingested TEXT NOT NULL,
+    PRIMARY KEY (satellite, epoch, omm, provider)
+);
+CREATE INDEX IF NOT EXISTS experimental_ingested ON experimental_records (satellite, ingested DESC);
+PRAGMA user_version=3;
 """
 
 
@@ -84,6 +100,15 @@ def initialize(db):
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
     with db:
+        db.execute("INSERT OR IGNORE INTO experimental_targets (satellite,name) VALUES (?,?)",
+                   (EXPERIMENT_ID, EXPERIMENT_NAME))
+        if not db.execute("SELECT 1 FROM worker WHERE key='experimental_migrated'").fetchone():
+            db.execute("""INSERT OR IGNORE INTO experimental_records
+                          SELECT ?,epoch,omm,provider,ingested FROM experimental_elements""", (EXPERIMENT_ID,))
+            db.execute("""UPDATE experimental_targets SET through_date=
+                          (SELECT value FROM worker WHERE key='experimental_through') WHERE satellite=?""",
+                       (EXPERIMENT_ID,))
+            db.execute("INSERT INTO worker VALUES ('experimental_migrated','1')")
         db.executemany(
             """INSERT INTO satellites (id,name,role,launch,verified,source)
                VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -116,6 +141,28 @@ def normalize(raw):
             raise ValueError(f"Unsupported {key}")
         values[key] = expected
     return satellite, epoch, values
+
+
+def save_experimental(db, rows, provider, catalog_id=EXPERIMENT_ID):
+    records = []
+    for raw in rows:
+        satellite, epoch, omm = normalize(raw)
+        if satellite != catalog_id:
+            raise ValueError("Experimental provider returned a different catalog number.")
+        records.append((satellite, epoch, json.dumps(omm, sort_keys=True), provider, utc()))
+    return db.executemany("INSERT OR IGNORE INTO experimental_records VALUES (?,?,?,?,?)", records).rowcount
+
+
+def experimental_elements(db, public_only=False, catalog_id=EXPERIMENT_ID):
+    """Return experiment rows in the format consumed by the orbital charts."""
+    return [dict(row) for row in db.execute(
+        """SELECT r.satellite, t.name, 'experimental' AS role, 1 AS verified,
+                  epoch, omm, group_concat(provider, ', ') AS providers, max(ingested) AS ingested
+           FROM experimental_records r JOIN experimental_targets t ON t.satellite=r.satellite
+           WHERE r.satellite=? AND (NOT ? OR provider='CelesTrak')
+           GROUP BY epoch, omm ORDER BY epoch, ingested""",
+        (catalog_id, public_only),
+    )]
 
 
 def save(db, records, provider):

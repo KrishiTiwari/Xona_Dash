@@ -2,7 +2,7 @@
 import json
 import math
 import subprocess
-from datetime import datetime, UTC, timedelta
+from datetime import date, datetime, UTC, timedelta
 from itertools import count
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -495,3 +495,114 @@ def test_history_archive_restores_records_and_checkpoints(db_path, gp, tmp_path)
         assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 1
         assert db.execute("SELECT provider FROM provenance").fetchone()[0] == "Space-Track"
         assert db.execute("SELECT through_date FROM checkpoints").fetchone()[0] == "2026-11-02"
+
+
+def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
+    from store import EXPERIMENT_ID, SATELLITES, experimental_elements, save_experimental
+
+    with database(db_path) as db:
+        initialize(db)
+        assert EXPERIMENT_ID not in SATELLITES
+        with db:
+            assert save_experimental(db, [{**gp, "NORAD_CAT_ID": EXPERIMENT_ID}], "CelesTrak") == 1
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 0
+        assert experimental_elements(db)[0]["satellite"] == EXPERIMENT_ID
+        with pytest.raises(ValueError, match="different catalog number"):
+            save_experimental(db, [gp], "CelesTrak")
+    app = AppTest.from_file(ROOT / "app.py", default_timeout=120).run()
+    assert not app.exception
+    assert not app.get("plotly_chart")
+    app.sidebar.radio[0].set_value("Experimental").run()
+    assert not app.exception
+    assert any("EOSSAT1" in item.value for item in app.subheader)
+    next(item for item in app.selectbox if item.label == "Orbital parameter").set_value("Mean anomaly (°)").run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 1
+    next(item for item in app.radio if item.label == "Experimental view").set_value("Manoeuvre screening").run()
+    assert not app.exception
+    assert any("Low confidence" in message.value for message in app.warning)
+    latest = pd.Timestamp(gp["EPOCH"])
+    earlier = latest - pd.Timedelta(days=2)
+    with database(db_path) as db:
+        with db:
+            save_experimental(db, [{**gp, "NORAD_CAT_ID": EXPERIMENT_ID,
+                                    "EPOCH": earlier.isoformat()}], "CelesTrak")
+    app.run()
+    next(item for item in app.selectbox if item.label == "Time range").set_value("Custom dates (UTC)").run()
+    app.date_input[0].set_value((earlier.date(), earlier.date())).run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 2
+    for chart in app.get("plotly_chart"):
+        points = json.loads(chart.proto.spec)["data"][0]["x"]
+        assert [pd.Timestamp(point).date() for point in points] == [earlier.date()]
+    next(item for item in app.radio if item.label == "Experimental view").set_value("Orbital elements").run()
+    assert [pd.Timestamp(point).date() for point in json.loads(
+        app.get("plotly_chart")[0].proto.spec)["data"][0]["x"]] == [earlier.date()]
+    gap = (earlier + pd.Timedelta(days=1)).date()
+    app.date_input[0].set_value((gap, gap)).run()
+    assert not app.exception
+    assert not app.get("plotly_chart")
+    assert any("No saved orbital records fall" in message.value for message in app.info)
+
+
+def test_experimental_backfill_fetches_only_uncovered_history(db_path, gp):
+    from store import EXPERIMENT_ID, EXPERIMENT_LAUNCH
+
+    space = Mock()
+    space.query.return_value = [{**gp, "NORAD_CAT_ID": EXPERIMENT_ID}]
+    through = date.fromisoformat("2026-12-10")
+    with database(db_path) as db:
+        initialize(db)
+        worker.experimental_history(db, space, through)
+        worker.experimental_history(db, space, through)
+        space.query.assert_called_once_with(
+            "gp_history", {"NORAD_CAT_ID": EXPERIMENT_ID, "EPOCH": f"{EXPERIMENT_LAUNCH}--{through}"})
+        assert worker.experimental_checkpoint(db) == through
+        assert db.execute("SELECT count(*) FROM experimental_records").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 0
+
+
+def test_experimental_lookup_queues_and_loads_only_selected_satellite(db_path, gp):
+    from store import experimental_elements, save_experimental
+
+    catalog_id = 60001
+    app = AppTest.from_file(ROOT / "app.py", default_timeout=150)
+    app.query_params["page"] = "Experimental"
+    app.run()
+    assert not app.exception
+    app.text_input[0].set_value(str(catalog_id))
+    next(button for button in app.button if button.label == "Load satellite history").click().run()
+    assert not app.exception
+    assert any(f"NORAD {catalog_id}" in heading.value for heading in app.subheader)
+    with database(db_path) as db:
+        with db:
+            save_experimental(db, [{**gp, "NORAD_CAT_ID": 55053}], "CelesTrak")
+        space = Mock()
+        space.query.return_value = [{**gp, "NORAD_CAT_ID": catalog_id, "OBJECT_NAME": "TEST SAT"}]
+        worker.process_experimental_request(db, space)
+        worker.process_experimental_request(db, space)
+        space.query.assert_called_once_with("gp_history", {"NORAD_CAT_ID": catalog_id})
+        assert [row["name"] for row in experimental_elements(db, catalog_id=catalog_id)] == ["TEST SAT"]
+        assert len(experimental_elements(db)) == 1
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 0
+    app.run()
+    assert not app.exception
+    assert any(f"TEST SAT · NORAD {catalog_id}" in heading.value for heading in app.subheader)
+    assert len(app.get("plotly_chart")) >= 1
+
+
+def test_idle_worker_wakes_when_experimental_request_arrives(db_path, monkeypatch):
+    with database(db_path) as db:
+        initialize(db)
+        clock = iter((0, 0, 1))
+        monkeypatch.setattr(worker.time, "monotonic", lambda: next(clock))
+
+        def queue_during_sleep(_seconds):
+            with db:
+                db.execute("""INSERT INTO experimental_targets (satellite,name,queued_at)
+                              VALUES (60001,'TEST SAT','queued')""")
+
+        pause = Mock(side_effect=queue_during_sleep)
+        monkeypatch.setattr(worker.time, "sleep", pause)
+        worker.wait_for_acquisition_work(db, Mock())
+        pause.assert_called_once_with(1)

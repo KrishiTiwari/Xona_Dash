@@ -16,7 +16,8 @@ import requests
 from dotenv import load_dotenv
 
 from snapshot import read_snapshot
-from store import ROOT, SATELLITES, database, database_path, initialize, normalize, public_mode, save, utc
+from store import (EXPERIMENT_ID, EXPERIMENT_LAUNCH, ROOT, SATELLITES, database,
+                   database_path, initialize, normalize, public_mode, save, save_experimental, utc)
 
 SPACE = "https://www.space-track.org"
 CELES = "https://celestrak.org/NORAD/elements/gp.php"
@@ -228,7 +229,7 @@ def paced(db, key):
             time.sleep(remaining)
 
 
-def sync(db, space, public, discovery=False):
+def sync(db, space, public, discovery=False, interleave_experimental=False):
     ids = ",".join(map(str, SATELLITES))
     if space:
         paced(db, "Space-Track")
@@ -245,6 +246,8 @@ def sync(db, space, public, discovery=False):
                         lambda: space.query(kind, predicates),
                         lambda rows: catalog(db, rows))
     for satellite in SATELLITES:
+        if interleave_experimental:
+            process_experimental_request(db, space)
         paced(db, "CelesTrak")
         if not eligible(db, "CelesTrak"):
             break
@@ -303,11 +306,13 @@ def pending_history(db, through):
             if date.fromisoformat(checkpoint or launch) < through]
 
 
-def history(db, space, through=None):
+def history(db, space, through=None, interleave_experimental=False):
     if not space:
         return
     through = through or datetime.now(UTC).date()
     for satellite, start in pending_history(db, through):
+        if interleave_experimental:
+            process_experimental_request(db, space)
         if not eligible(db, f"Space-Track:history:{satellite}"):
             continue
         end = min(start + timedelta(days=30), through)
@@ -334,6 +339,91 @@ def history(db, space, through=None):
             return count
         paced(db, "Space-Track")
         acquire(db, f"Space-Track:history:{satellite}", REQUEST_SPACING["Space-Track"], fetch, consume)
+
+
+def experimental_checkpoint(db, catalog_id=EXPERIMENT_ID):
+    row = db.execute("SELECT through_date FROM experimental_targets WHERE satellite=?", (catalog_id,)).fetchone()
+    value = row["through_date"] if row else None
+    if value is None and catalog_id == EXPERIMENT_ID:
+        value = EXPERIMENT_LAUNCH
+    return date.fromisoformat(value) if value else None
+
+
+def experimental_history(db, space, through, window_days=None, catalog_id=EXPERIMENT_ID):
+    start = experimental_checkpoint(db, catalog_id)
+    end = min(start + timedelta(days=window_days), through) if start and window_days else through
+    if start and start >= end:
+        return
+    cache_key = f"experimental_download:{catalog_id}:{start}:{end if start else 'all'}"
+    predicates = {"NORAD_CAT_ID": catalog_id}
+    if start:
+        predicates["EPOCH"] = f"{start}--{end}"
+
+    def fetch():
+        staged = db.execute("SELECT value FROM worker WHERE key=?", (cache_key,)).fetchone()
+        if staged:
+            return json.loads(staged["value"])
+        rows = space.query("gp_history", predicates)
+        with db:
+            db.execute("INSERT OR REPLACE INTO worker VALUES (?,?)", (cache_key, json.dumps(rows)))
+        return rows
+
+    def consume(rows):
+        count = save_experimental(db, rows, "Space-Track", catalog_id)
+        name = max(rows, key=lambda row: utc(row["EPOCH"])).get("OBJECT_NAME") if rows else None
+        name = " ".join(name.split())[:100] if isinstance(name, str) else None
+        db.execute("""UPDATE experimental_targets SET through_date=?,name=COALESCE(?,name)
+                      WHERE satellite=?""",
+                   (str(end), name if catalog_id != EXPERIMENT_ID else None, catalog_id))
+        db.execute("DELETE FROM worker WHERE key=?", (cache_key,))
+        return count
+
+    paced(db, "Space-Track")
+    acquire(db, f"Space-Track:experimental:{catalog_id}:history",
+            REQUEST_SPACING["Space-Track"], fetch, consume)
+
+
+def pending_experimental_catalog(db):
+    target = db.execute("""SELECT satellite FROM experimental_targets
+                           WHERE queued_at IS NOT NULL ORDER BY queued_at, satellite LIMIT 1""").fetchone()
+    return target["satellite"] if target else None
+
+
+def process_experimental_request(db, space):
+    if not space:
+        return
+    catalog_id = pending_experimental_catalog(db)
+    if catalog_id is None:
+        return
+    through = datetime.now(UTC).date()
+    experimental_history(db, space, through, catalog_id=catalog_id)
+    checkpoint = experimental_checkpoint(db, catalog_id)
+    if checkpoint and checkpoint >= through:
+        with db:
+            db.execute("UPDATE experimental_targets SET queued_at=NULL WHERE satellite=?", (catalog_id,))
+
+
+def wait_for_acquisition_work(db, space):
+    deadline = time.monotonic() + 30
+    while (remaining := deadline - time.monotonic()) > 0:
+        if space and eligible(db, "Space-Track"):
+            catalog_id = pending_experimental_catalog(db)
+            if catalog_id is not None and eligible(db, f"Space-Track:experimental:{catalog_id}:history"):
+                return
+        time.sleep(min(1, remaining))
+
+
+def sync_experimental(db, space, public):
+    if space:
+        paced(db, "Space-Track")
+        acquire(db, f"Space-Track:experimental:{EXPERIMENT_ID}:current", 3600,
+                lambda: space.query("gp", {"NORAD_CAT_ID": EXPERIMENT_ID, "EPOCH": ">now-10"}),
+                lambda rows: save_experimental(db, rows, "Space-Track"))
+        experimental_history(db, space, datetime.now(UTC).date(), window_days=30)
+    paced(db, "CelesTrak")
+    acquire(db, f"CelesTrak:experimental:{EXPERIMENT_ID}:current", 7200,
+            lambda: celestrak(public, EXPERIMENT_ID),
+            lambda rows: save_experimental(db, rows, "CelesTrak"))
 
 
 def backfill(db, space):
@@ -371,7 +461,8 @@ def backfill(db, space):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    for flag in ("sync", "history", "loop", "discover", "backup", "refresh"):
+    for flag in ("sync", "history", "loop", "discover", "backup", "refresh", "experimental",
+                 "experimental-history"):
         mode.add_argument(f"--{flag}", action="store_true")
     mode.add_argument("--resume-celestrak", action="store_true",
                       help="Clear a provider pause after reviewing the HTTP error")
@@ -403,6 +494,21 @@ def main():
                 print("Space-Track credentials missing. CelesTrak remains available.")
             if args.history and not space:
                 parser.exit(1, "Historical import requires Space-Track credentials.\n")
+            if args.experimental_history:
+                if not space:
+                    parser.exit(1, "Experimental history requires Space-Track credentials.\n")
+                through = datetime.now(UTC).date()
+                experimental_history(db, space, through)
+                if experimental_checkpoint(db) < through:
+                    state = db.execute("SELECT status FROM provider_state WHERE key=?",
+                                       (f"Space-Track:experimental:{EXPERIMENT_ID}:history",)).fetchone()
+                    detail = state["status"] if state else "provider cooldown"
+                    parser.exit(1, f"EOSSAT1 import incomplete: {detail}.\n")
+                print(f"EOSSAT1 history checked through {through} 00:00 UTC.")
+                return
+            if args.experimental:
+                sync_experimental(db, space, public)
+                return
             while True:
                 with db:
                     db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
@@ -412,15 +518,18 @@ def main():
                         and json.loads(request["value"])["status"] == "pending"):
                     manual_refresh(db, space, public, request["value"])
                 elif args.sync or args.loop or args.discover:
-                    sync(db, space, public, discovery=True)
+                    if args.loop:
+                        process_experimental_request(db, space)
+                    sync(db, space, public, discovery=True, interleave_experimental=args.loop)
                 if args.history:
                     if not backfill(db, space):
                         parser.exit(1)
                 if args.loop:
-                    history(db, space)
+                    history(db, space, interleave_experimental=True)
+                    sync_experimental(db, space, public)
                 if not args.loop:
                     break
-                time.sleep(30)
+                wait_for_acquisition_work(db, space)
 
 
 if __name__ == "__main__":

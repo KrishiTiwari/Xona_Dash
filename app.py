@@ -27,7 +27,8 @@ from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbi
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
-from store import ROOT, SATELLITES, database, database_path, initialize, public_mode, utc
+from store import (EXPERIMENT_ID, EXPERIMENT_NAME, ROOT, SATELLITES, database,
+                   database_path, experimental_elements, initialize, public_mode, utc)
 from worker import import_public_snapshot
 
 st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
@@ -63,6 +64,7 @@ PAGES = {
     "Ground tracks & passes": ("Ground tracks & passes", "Explore predicted paths, observer passes, and navigation geometry."),
     "Manoeuvre screening": ("Manoeuvre screening", "Review candidate orbital changes and the strength of their evidence."),
     "Data acquisition": ("Data acquisition", "Check provider updates, saved records, and historical import progress."),
+    "Experimental": ("Experimental", "Study one satellite’s orbital history and manoeuvre candidates."),
 }
 FRESHNESS_STYLE = {
     "Fresh": "color: #82E4CB; background-color: #163333;",
@@ -84,7 +86,7 @@ pio.templates["pulsar"] = go.layout.Template(layout={
 
 def render_chart(chart, **options):
     chart.update_layout(template="plotly_dark+pulsar")
-    st.plotly_chart(chart, theme=None, width="stretch", **options)
+    st.plotly_chart(chart, theme=None, width="stretch", on_select="ignore", **options)
 
 ORBIT_TERMS = {
     "Mean altitude (km)": "An estimate of the orbit’s average height above Earth. The satellite’s actual height changes as it travels.",
@@ -100,6 +102,16 @@ ORBIT_TERMS = {
     "BSTAR": "A number fitted when estimating the orbit to help account for atmospheric drag. It combines several effects and can vary between records.",
     "J2 RAAN drift (°/day)": "The estimated daily turning of the orbital plane due to Earth’s equatorial bulge.",
     "Mean argument of latitude (°)": "An averaged orbital angle marking how far around the orbit the satellite has moved since crossing the equator northbound.",
+    "Argument of perigee (°)": "The angle along the orbit from the northbound equator crossing to the closest point to Earth.",
+    "Mean anomaly (°)": "An angle that represents how far the satellite has progressed around its orbit at the record’s epoch.",
+    "Mean motion first derivative": "The catalog’s first mean-motion rate term. This fitted value describes how the orbital rate changes.",
+    "Mean motion second derivative": "The catalog’s second mean-motion rate term. It describes how the rate of change itself varies.",
+}
+EXPERIMENT_FIELDS = {
+    "Argument of perigee (°)": "ARG_OF_PERICENTER",
+    "Mean anomaly (°)": "MEAN_ANOMALY",
+    "Mean motion first derivative": "MEAN_MOTION_DOT",
+    "Mean motion second derivative": "MEAN_MOTION_DDOT",
 }
 
 
@@ -117,7 +129,15 @@ ELEMENT_QUERY = """
 """
 
 
-def load(page):
+@st.cache_resource(max_entries=4, show_spinner=False)
+def read_experimental_records(path, catalog_id, public_only, revision):
+    """Share the read-only records for a saved revision across display reruns."""
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        return experimental_elements(db, public_only, catalog_id)
+
+
+def load(page, catalog_id=EXPERIMENT_ID, include_records=True):
     path = database_path()
     if not path.exists():
         return {}, []
@@ -132,9 +152,29 @@ def load(page):
                 return {}, []
             if db.execute("SELECT 1 FROM provenance WHERE provider != 'CelesTrak' LIMIT 1").fetchone():
                 raise sqlite3.OperationalError("Unexpected provider in public data store")
+        if page == "Experimental":
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='experimental_targets'").fetchone():
+                return {}, []
+            target = db.execute("SELECT * FROM experimental_targets WHERE satellite=?", (catalog_id,)).fetchone()
+            states = db.execute("SELECT * FROM provider_state WHERE key LIKE ?",
+                                (f"%:experimental:{catalog_id}:%",))
+            worker = dict(db.execute("SELECT key,value FROM worker WHERE key IN ('heartbeat','space_configured')"))
+            metadata = {"target": dict(target) if target else {}, "worker": worker,
+                        "provider_state": [dict(row) for row in states]}
+            if not include_records:
+                return metadata, []
+            revision = db.execute("""SELECT ingested FROM experimental_records
+                WHERE satellite=? AND (NOT ? OR provider='CelesTrak')
+                ORDER BY ingested DESC LIMIT 1""", (catalog_id, public_mode())).fetchone()
+            records = read_experimental_records(path, catalog_id, public_mode(), revision["ingested"]) if revision else []
+            return metadata, records
         metadata = {}
         for name in tables:
             query = f"SELECT * FROM {name}"
+            if name in {"provider_state", "acquisition_log"}:
+                query += " WHERE key NOT LIKE '%:experimental:%'"
+            elif name == "worker":
+                query += " WHERE key NOT GLOB 'experimental_*'"
             if name == "acquisition_log":
                 query += " ORDER BY id DESC LIMIT 100"
             metadata[name] = [dict(row) for row in db.execute(query)]
@@ -358,24 +398,41 @@ def overview(metadata, data):
         st.html(f'<div class="pulsar-table">{catalog_table.to_html(index=False)}</div>')
 
 
-def history(rows):
+def plot_history_sample(observations, metric):
+    """Keep the start, end, and extrema within each bucket of the displayed series."""
+    if len(observations) <= 6000:
+        return observations
+    bucket_size = int(np.ceil(len(observations) / 1500))
+    buckets = observations.groupby([observations["Segment"], np.arange(len(observations)) // bucket_size])
+    limits = buckets[metric].agg(["idxmin", "idxmax"]).to_numpy().ravel()
+    indices = buckets.head(1).index.union(buckets.tail(1).index).union(limits)
+    return observations.loc[observations.index.isin(indices)]
+
+
+def history(rows, experiment_rows=None):
     if not rows:
         return
-    if public_mode():
+    if public_mode() and experiment_rows is None:
         st.caption("This view uses the public CelesTrak archive. Its date range grows as new records arrive.")
     spacecraft = {row["satellite"]: row for row in rows}
-    selected = st.multiselect("Satellites", list(spacecraft), default=list(spacecraft),
-                              format_func=lambda catalog_id: spacecraft[catalog_id]["name"])
-    controls = st.columns(2)
-    period = controls[0].selectbox("Time window", ["Complete history", "24 hours", "7 days", "30 days"])
-    roles = ["All", *sorted({row["role"] for row in rows})]
-    role = controls[1].selectbox("Mission role", roles)
-    selected = [catalog_id for catalog_id in selected
-                if role == "All" or spacecraft[catalog_id]["role"] == role]
-    since = "" if period == "Complete history" else utc(
-        (pd.Timestamp.now(tz="UTC") - pd.Timedelta(period)).floor("min").to_pydatetime())
+    windows = ["Complete history", "24 hours", "7 days", "30 days"]
+    if experiment_rows is None:
+        selected = st.multiselect("Satellites", list(spacecraft), default=list(spacecraft),
+                                  format_func=lambda catalog_id: spacecraft[catalog_id]["name"])
+        controls = st.columns(2)
+        period = controls[0].selectbox("Time window", windows)
+        roles = ["All", *sorted({row["role"] for row in rows})]
+        role = controls[1].selectbox("Mission role", roles)
+        selected = [catalog_id for catalog_id in selected
+                    if role == "All" or spacecraft[catalog_id]["role"] == role]
     try:
-        data = history_frame(load_history(selected, since))
+        if experiment_rows is None:
+            since = "" if period == "Complete history" else utc(
+                (pd.Timestamp.now(tz="UTC") - pd.Timedelta(period)).floor("min").to_pydatetime())
+            records = load_history(selected, since)
+        else:
+            records = experiment_rows
+        data = history_frame(records)
     except sqlite3.OperationalError:
         st.error("Could not read orbital history from the local database.")
         return
@@ -389,8 +446,12 @@ def history(rows):
                "Inclination (°)", "Eccentricity", "Perigee altitude (km)", "Apogee altitude (km)",
                "Mean motion (rev/day)", "Period (min)", "BSTAR", "J2 RAAN drift (°/day)",
                "Mean argument of latitude (°)"]
+    if experiment_rows is not None:
+        choices.extend(EXPERIMENT_FIELDS)
     key = st.selectbox("Orbital parameter", choices,
                        help="Choose what to plot over time. The explanation below updates when you change the selection.")
+    if key in EXPERIMENT_FIELDS:
+        data[key] = [json.loads(row["omm"])[EXPERIMENT_FIELDS[key]] for row in records]
     explain("What does this chart show?", [
         (key, ORBIT_TERMS[key]),
         ("Dots and lines", "Each dot is a saved observation. The line helps you follow changes between observations. A break means the records are more than 24 hours apart."),
@@ -402,17 +463,21 @@ def history(rows):
     intervals = observations.groupby("NORAD ID")[EPOCH].diff()
     segments = intervals.gt(ORBITAL_HISTORY_GAP).groupby(observations["NORAD ID"]).cumsum()
     observations["Segment"] = observations["NORAD ID"].astype(str) + "-" + segments.astype(str)
-    chart = px.line(observations, x=EPOCH, y=key, color="Satellite", line_group="Segment",
+    plotted = plot_history_sample(observations, key) if experiment_rows is not None else observations
+    chart = px.line(plotted, x=EPOCH, y=key, color="Satellite", line_group="Segment",
                     markers=True, color_discrete_map=COLORS,
                     hover_data={"Providers": True, "Segment": False})
     chart.update_traces(marker_size=5, line_width=2)
     chart.update_layout(height=430, legend_title_text=None)
     render_chart(chart)
     st.caption("Markers show recorded epochs. Lines break when observations are more than 24 hours apart.")
+    if len(plotted) < len(observations):
+        st.caption(f"Showing {len(plotted):,} of {len(observations):,} epochs for faster drawing. Exports include every record in the selected range.")
     with st.expander("Export filtered records"):
-        st.download_button("Export CSV", data.to_csv(index=False), "xona-orbital-history.csv", "text/csv")
+        prefix = f"norad-{rows[-1]['satellite']}" if experiment_rows is not None else "xona"
+        st.download_button("Export CSV", data.to_csv(index=False), f"{prefix}-orbital-history.csv", "text/csv")
         st.download_button("Export JSON", data.to_json(orient="records", date_format="iso"),
-                           "xona-orbital-history.json", "application/json")
+                           f"{prefix}-orbital-history.json", "application/json")
 
 
 def status(metadata):
@@ -829,13 +894,14 @@ def fit_evidence(catalog_id, history_records, flagged_epochs, scored_epochs):
     return compare_orbital_fits(catalog_id, records, set(flagged_epochs), set(scored_epochs))
 
 
-def manoeuvres(rows):
+def manoeuvres(rows, experiment_rows=None, display_range=None):
     if not rows:
         return
-    if public_mode():
+    if public_mode() and experiment_rows is None:
         st.caption("Screening uses saved CelesTrak records. A satellite can have a current orbit while its history is still too short to score.")
     spacecraft = {row["satellite"]: row["name"] for row in rows}
-    catalog_id = st.selectbox("Satellite", list(spacecraft), format_func=spacecraft.__getitem__)
+    catalog_id = (st.selectbox("Satellite", list(spacecraft), format_func=spacecraft.__getitem__)
+                  if experiment_rows is None else rows[-1]["satellite"])
     explain("How manoeuvre screening works", [
         ("Manoeuvre candidate", "A change large enough to flag for review. The available orbital records give an estimated time interval and can include fitting errors."),
         ("East–west and north–south candidates", "A jump in orbit size, or semi-major axis, can be a clue to a speed change along the orbit. A jump in tilt, or inclination, can be a clue to a change in the orbital plane."),
@@ -856,7 +922,7 @@ def manoeuvres(rows):
                                                    value=0.01, step=0.005, format="%.3f",
                                                    help="The smallest change in tilt that can be flagged, even if its score is high.")
     try:
-        history_records = load_history([catalog_id], "")
+        history_records = load_history([catalog_id], "") if experiment_rows is None else experiment_rows
         data = history_frame(history_records)
     except sqlite3.OperationalError:
         st.error("Could not read orbital history from the local database.")
@@ -873,6 +939,9 @@ def manoeuvres(rows):
                for kind, metric, minimum in indicators]
     diagnostics = results[0][3]
     cadence = diagnostics["cadence"]
+    if display_range:
+        range_start, range_end = display_range
+        st.caption("Plots and candidate events follow the selected range. Scoring and cadence use the full saved history.")
     if pd.notna(cadence):
         st.caption(f"{len(data)} distinct GP epochs · Median separation {cadence.total_seconds() / 3600:.1f} h")
     else:
@@ -896,7 +965,11 @@ def manoeuvres(rows):
                     issues.append({"From (UTC)": segment.index[0], "To (UTC)": segment.index[-1],
                                    "Reason": "Too few usable differences"})
             st.caption(f"Series break across gaps longer than {diagnostics['gap_limit'].total_seconds() / 3600:.1f} h.")
-            st.dataframe(pd.DataFrame(issues).sort_values("From (UTC)"), hide_index=True)
+            intervals = pd.DataFrame(issues, columns=["From (UTC)", "To (UTC)", "Reason"])
+            if display_range and not intervals.empty:
+                begins = intervals["From (UTC)"].fillna(intervals["To (UTC)"])
+                intervals = intervals[(begins < range_end) & (intervals["To (UTC)"] >= range_start)]
+            st.dataframe(intervals.sort_values("From (UTC)"), hide_index=True)
     events = []
     flagged_epochs = set()
     scored_epochs = set()
@@ -904,6 +977,9 @@ def manoeuvres(rows):
         events.extend((kind, metric, event) for event in group_candidates(result))
         flagged_epochs.update(result.index[result["Candidate"]])
         scored_epochs.update(result.index[result["MAD score"].notna()])
+    if display_range:
+        events = [(kind, metric, event) for kind, metric, event in events
+                  if event["start"] < range_end and event["end"] >= range_start]
     st.subheader("Candidate events")
     if events:
         checks = fit_evidence(catalog_id, history_records, tuple(sorted(flagged_epochs)),
@@ -922,17 +998,21 @@ def manoeuvres(rows):
         st.dataframe(pd.DataFrame(timeline).sort_values("From (UTC)", ascending=False),
                      hide_index=True, width="stretch")
         st.caption("Consecutive changes in the same direction are grouped. All events are candidates inferred from GP records.")
-    elif scored_epochs:
-        st.info("No candidate crossings in the scored history.")
+    elif scored_epochs and (not display_range or any(range_start <= epoch < range_end for epoch in scored_epochs)):
+        st.info("No candidate events in the selected range." if display_range else "No candidate crossings in the scored history.")
     else:
-        st.info("Low confidence: too few observations to score any segment.")
+        st.info("No scored observations in the selected range." if display_range
+                else "Low confidence: too few observations to score any segment.")
     with st.expander("Orbital trends"):
         st.caption(f"The charts show a centered {MEDIAN_WINDOW}-observation rolling median. "
                    "The newest two epochs in each segment need later observations before screening.")
         for _, metric, result, _ in results:
+            if display_range:
+                result = result[(result.index >= range_start) & (result.index < range_end)]
             flagged = result[result["Candidate"]]
             chart = go.Figure()
-            chart.add_scatter(x=result.index, y=result["Observed"], mode="markers", name="GP observations",
+            add_points = chart.add_scattergl if experiment_rows is not None else chart.add_scatter
+            add_points(x=result.index, y=result["Observed"], mode="markers", name="GP observations",
                               marker=dict(size=4, color="#8191a8"))
             for index, (_, segment) in enumerate(result.groupby("Segment")):
                 chart.add_scatter(x=segment.index, y=segment["Rolling median"], mode="lines",
@@ -961,14 +1041,141 @@ def load_hosted_snapshot(path, snapshot_modified):
         import_public_snapshot(db)
 
 
+def experimental_picker():
+    if public_mode():
+        return EXPERIMENT_ID
+    with st.form("experimental-lookup"):
+        value = st.text_input("NORAD ID", value=str(st.session_state.get("experimental_catalog", EXPERIMENT_ID)),
+                              key="experimental_lookup_id", max_chars=9)
+        search = st.form_submit_button("Load satellite history")
+    if search:
+        value = value.strip()
+        if not value.isascii() or not value.isdecimal() or not 0 < int(value) <= 999_999_999:
+            st.error("Enter a positive NORAD catalog number with up to nine digits.")
+        else:
+            catalog_id = int(value)
+            try:
+                with database() as db:
+                    initialize(db)
+                    with db:
+                        db.execute("""INSERT INTO experimental_targets (satellite,name,queued_at)
+                                      VALUES (?,?,?) ON CONFLICT(satellite) DO UPDATE
+                                      SET queued_at=COALESCE(experimental_targets.queued_at,excluded.queued_at)
+                                      WHERE through_date IS NULL OR through_date<?""",
+                                   (catalog_id, f"Satellite {catalog_id}", utc(), str(datetime.now(UTC).date())))
+                st.session_state.experimental_catalog = catalog_id
+            except sqlite3.Error:
+                logging.exception("Could not queue the experimental history import")
+                st.error("Could not queue this satellite. Try again after the data worker finishes its current write.")
+    return st.session_state.get("experimental_catalog", EXPERIMENT_ID)
+
+
+@st.fragment(run_every=3)
+def experimental_progress(catalog_id):
+    try:
+        metadata, _ = load("Experimental", catalog_id, include_records=False)
+    except sqlite3.OperationalError:
+        st.info("Waiting for the worker to finish writing the history.")
+        return
+    if not metadata.get("target", {}).get("queued_at"):
+        st.rerun()
+    else:
+        worker = metadata.get("worker", {})
+        attempt = next((row for row in metadata.get("provider_state", [])
+                        if row["key"].endswith(":history")), None)
+        if attempt and attempt["status"] not in {"Ready", "Running", "OK", "No records"}:
+            st.warning(f"History import is waiting to retry. Space-Track reported {attempt['status']}.")
+        elif worker.get("space_configured") == "False":
+            st.warning("Space-Track credentials are needed to import historical data.")
+        elif not worker.get("heartbeat") or datetime.now(UTC) - datetime.fromisoformat(worker["heartbeat"]) >= timedelta(minutes=5):
+            st.warning("History import is queued. No recent worker check-in was recorded.")
+        else:
+            st.info("History import is queued or in progress. The plots will update when it finishes.")
+
+
+def experimental_range(records, catalog_id):
+    earliest = pd.Timestamp(records[0]["epoch"])
+    latest = pd.Timestamp(records[-1]["epoch"])
+    window = st.selectbox("Time range", ["Complete history", "24 hours", "7 days", "30 days", "Custom dates (UTC)"],
+                          key=f"experimental_range_{catalog_id}",
+                          help="Short presets count back from the latest saved epoch. Custom dates include both selected days in UTC.")
+    if window == "Complete history":
+        return earliest, latest + pd.Timedelta(microseconds=1)
+    if window != "Custom dates (UTC)":
+        return max(earliest, latest - pd.Timedelta(window)), latest + pd.Timedelta(microseconds=1)
+    days = st.date_input("Start and end dates (UTC)", value=(earliest.date(), latest.date()),
+                         min_value=earliest.date(), max_value=latest.date(),
+                         key=f"experimental_dates_{catalog_id}")
+    if not days or len(days) != 2:
+        st.info("Choose both a start date and an end date.")
+        return None
+    return pd.Timestamp(days[0], tz="UTC"), pd.Timestamp(days[1], tz="UTC") + pd.Timedelta(days=1)
+
+
+def experimental(metadata, records, catalog_id):
+    target = metadata.get("target", {})
+    name = target.get("name", EXPERIMENT_NAME if catalog_id == EXPERIMENT_ID else f"Satellite {catalog_id}")
+    st.subheader(f"{name} · NORAD {catalog_id}")
+    through = target.get("through_date")
+    if target.get("queued_at"):
+        experimental_progress(catalog_id)
+    if records:
+        latest = pd.Timestamp(records[-1]["epoch"]).strftime("%d %b %Y, %H:%M UTC")
+        count = len({row["epoch"] for row in records})
+        st.caption(f"{count:,} distinct epochs · Latest epoch {latest} · Latest source {records[-1]['providers']}")
+    else:
+        st.info("The provider returned no historical records for this catalog number." if through
+                else "No orbital elements have been saved for this satellite yet.")
+    with st.expander("Experimental data sources"):
+        st.markdown("The plots use published mean orbital elements in the same format family as two-line elements (TLEs).")
+        if public_mode():
+            st.caption("Public mode collects current CelesTrak records. Space-Track history is available in credentialed mode.")
+        elif through:
+            st.caption(f"Historical import checked through {through} UTC.")
+        st.caption("Space-Track data source: USSPACECOM via Space-Track.org.")
+        provider_table(metadata)
+    if not records:
+        return
+    display_range = experimental_range(records, catalog_id)
+    if display_range is None:
+        return
+    start, end = (utc(bound.to_pydatetime()) for bound in display_range)
+    selected = [row for row in records if start <= row["epoch"] < end]
+    view = st.radio("Experimental view", ["Orbital elements", "Manoeuvre screening"],
+                    horizontal=True, label_visibility="collapsed")
+    if not selected:
+        st.info("No saved orbital records fall in the selected date range.")
+        return
+    if view == "Orbital elements":
+        history(selected[-1:], experiment_rows=selected)
+    else:
+        manoeuvres(records[-1:], experiment_rows=records, display_range=display_range)
+
+
+@st.fragment(run_every=45)
+def constellation_status(rendered_ids):
+    try:
+        metadata, rows = load("Overview")
+    except sqlite3.OperationalError:
+        st.warning("The data status is temporarily unavailable.")
+        return
+    data_status(metadata)
+    if tuple(row["id"] for row in rows) != rendered_ids:
+        if st.button("Show new orbital records"):
+            st.rerun()
+
+
 with st.sidebar:
     st.html('<div class="pulsar-brand">Xona Pulsar Monitor</div>')
-    page = st.radio("Dashboard", list(PAGES), label_visibility="collapsed")
+    page_names = list(PAGES)
+    requested_page = st.query_params.get("page", page_names[0])
+    page = st.radio("Dashboard", page_names,
+                    index=page_names.index(requested_page) if requested_page in PAGES else 0,
+                    label_visibility="collapsed")
 heading, description = PAGES[page]
 st.html(f'<header class="pulsar-hero"><h1>{heading}</h1><p>{description}</p></header>')
 
 
-@st.fragment(run_every=45)
 def show():
     if hosted_credentials is not None and not private_host:
         st.error("Space-Track settings are incomplete. Add both user and password under [space_track] in Streamlit Secrets.")
@@ -987,12 +1194,19 @@ def show():
             logging.exception("Could not start the public acquisition worker")
             st.warning("Automatic data collection is unavailable.")
     try:
-        metadata, rows = load(page)
+        catalog_id = experimental_picker() if page == "Experimental" else EXPERIMENT_ID
+        metadata, rows = load(page, catalog_id)
     except sqlite3.OperationalError:
         logging.exception("Could not read the orbital database")
         st.error("Could not read the orbital database. Try reloading the dashboard.")
         return
-    data_status(metadata)
+    if page == "Experimental":
+        experimental(metadata, rows, catalog_id)
+        return
+    if page == "Data acquisition":
+        data_status(metadata)
+    else:
+        constellation_status(tuple(row["id"] for row in rows))
     if not metadata.get("latest_epoch"):
         st.info("No orbital records have been acquired. " +
                 ("The dashboard will show data once the background check saves its first records."
@@ -1011,4 +1225,7 @@ def show():
         status(metadata)
 
 
-show()
+if page == "Data acquisition":
+    st.fragment(show, run_every=45)()
+else:
+    show()
