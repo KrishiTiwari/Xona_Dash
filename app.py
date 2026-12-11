@@ -1,5 +1,6 @@
 """Streamlit dashboard backed by stored orbital records and an acquisition worker."""
 import atexit
+import hmac
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from coverage_search import search_coverage
 from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     ground_latlon, observer_elevation, observer_frame, observer_geometry,
                     orbit_view_positions, sample_track, visibility_dop)
+from history_archive import MAX_ARCHIVE_BYTES, restore_history
 from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
@@ -31,13 +33,16 @@ from worker import import_public_snapshot
 st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
 try:
     hosted_credentials = st.secrets.get("space_track")
+    history_settings = st.secrets.get("history_import")
 except FileNotFoundError:
     hosted_credentials = None
+    history_settings = None
 
 hosted_user = hosted_credentials.get("user") if isinstance(hosted_credentials, Mapping) else None
 hosted_password = hosted_credentials.get("password") if isinstance(hosted_credentials, Mapping) else None
 private_host = bool(isinstance(hosted_user, str) and hosted_user.strip()
                     and isinstance(hosted_password, str) and hosted_password)
+history_token = history_settings.get("token") if isinstance(history_settings, Mapping) else None
 if private_host:
     os.environ.update(XONA_PUBLIC="0", SPACETRACK_USER=hosted_user.strip(),
                       SPACETRACK_PASSWORD=hosted_password)
@@ -136,6 +141,8 @@ def load(page):
         if page == "Data acquisition":
             metadata["record_count"], metadata["latest_epoch"] = db.execute(
                 "SELECT count(*),max(epoch) FROM elements").fetchone()
+            metadata["space_records"] = db.execute(
+                "SELECT count(*) FROM provenance WHERE provider='Space-Track'").fetchone()[0]
             return metadata, []
         rows = latest_elements(db)
         metadata["latest_epoch"] = rows[-1]["epoch"] if rows else None
@@ -429,6 +436,8 @@ def status(metadata):
     elif worker.get("space_configured") != "True":
         st.info("Space-Track requires local credentials in .env.")
     st.metric("Stored GP records", metadata.get("record_count", 0), border=True)
+    if private_host:
+        st.caption(f"{metadata.get('space_records', 0):,} records from Space-Track.")
     explain("How data updates work", [
         ("GP record", "A fitted description of a spacecraft’s orbit at a specific time, supplied by a catalog provider."),
         ("Last attempt and last success", "An attempt is when the worker sent a request. A success means the provider supplied a valid response. New records counts how many saved records that request added."),
@@ -446,6 +455,26 @@ def status(metadata):
             st.dataframe(metadata.get("checkpoints", []), hide_index=True)
         st.subheader("Recent acquisition log")
         st.dataframe(metadata.get("acquisition_log", []), hide_index=True)
+    if private_host and isinstance(history_token, str) and len(history_token) >= 24:
+        with st.expander("Restore Space-Track history"):
+            st.caption("Import a history archive from your desktop. [Source: USSPACECOM via Space-Track.org](https://www.space-track.org/documentation)")
+            with st.form("restore-history", clear_on_submit=True):
+                token = st.text_input("Import token", type="password")
+                archive = st.file_uploader("Space-Track history archive", type=["gz"])
+                restore = st.form_submit_button("Restore history")
+            if restore:
+                if not hmac.compare_digest(token.encode(), history_token.encode()) or archive is None:
+                    st.error("Enter the configured import token and choose an archive.")
+                elif archive.size > MAX_ARCHIVE_BYTES:
+                    st.error("The archive is too large.")
+                else:
+                    try:
+                        with database() as db:
+                            count = restore_history(db, archive.getvalue())
+                        st.success(f"Restored {count:,} Space-Track records. The record total will update on the next refresh.")
+                    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, EOFError):
+                        logging.exception("Could not restore Space-Track GP history")
+                        st.error("Could not restore the archive. Export a fresh copy from the desktop dashboard.")
 
 
 def formation(data):

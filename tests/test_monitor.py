@@ -449,12 +449,16 @@ def test_authenticated_host_enables_worker_and_manual_refresh(db_path, monkeypat
     monkeypatch.setattr(subprocess, "Popen", launch)
     app = AppTest.from_file(ROOT / "app.py", default_timeout=120)
     app.secrets["space_track"] = {"user": "test-user", "password": "test-password"}
+    app.secrets["history_import"] = {"token": "test-token-placeholder-long-enough"}
     app.run()
     assert not app.exception
     assert launch.call_args.args[0][-1] == "--loop"
     assert launch.call_args.kwargs["env"]["SPACETRACK_USER"] == "test-user"
     assert launch.call_args.kwargs["env"]["SPACETRACK_PASSWORD"] == "test-password"
     assert any(button.label == "Fetch latest data" for button in app.button)
+    app.sidebar.radio[0].set_value("Data acquisition").run()
+    assert not app.exception
+    assert any(expander.label == "Restore Space-Track history" for expander in app.expander)
 
 
 def test_space_track_timeout_identifies_request_stage():
@@ -471,3 +475,23 @@ def test_space_track_timeout_identifies_request_stage():
     with pytest.raises(worker.ProviderError, match=r"^Space-Track gp_history query: ConnectTimeout$"):
         client.query("gp_history", {})
     assert not client.authenticated
+
+
+def test_history_archive_restores_records_and_checkpoints(db_path, gp, tmp_path):
+    from history_archive import export_history, restore_history
+
+    archive = tmp_path / "history.json.gz"
+    with database(db_path) as db:
+        initialize(db)
+        with db:
+            worker.ingest(db, [gp], "Space-Track", {64541})
+            worker.ingest(db, [{**gp, "MEAN_MOTION": 16}], "CelesTrak", {64541})
+            db.execute("INSERT INTO checkpoints VALUES (64541,'2026-11-02')")
+        assert export_history(db, archive) == 1
+    with database(tmp_path / "hosted.sqlite3") as db:
+        initialize(db)
+        for _ in range(2):
+            assert restore_history(db, archive.read_bytes()) == 1
+        assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 1
+        assert db.execute("SELECT provider FROM provenance").fetchone()[0] == "Space-Track"
+        assert db.execute("SELECT through_date FROM checkpoints").fetchone()[0] == "2026-11-02"

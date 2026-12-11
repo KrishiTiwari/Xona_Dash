@@ -327,7 +327,8 @@ def history(db, space, through=None):
         def consume(rows):
             count = ingest(db, rows, "Space-Track", {satellite}, historical=True)
             db.execute("""INSERT INTO checkpoints VALUES (?,?) ON CONFLICT(satellite)
-                          DO UPDATE SET through_date=excluded.through_date""", (satellite, str(end)))
+                          DO UPDATE SET through_date=max(checkpoints.through_date, excluded.through_date)""",
+                       (satellite, str(end)))
             db.execute("DELETE FROM history_downloads WHERE satellite=? AND start_date=? AND end_date=?",
                        window)
             return count
