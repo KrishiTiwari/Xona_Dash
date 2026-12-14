@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from collections import defaultdict
 from pathlib import Path
@@ -62,8 +63,15 @@ def main():
             initialize(db)
             sync(db, None, session)
             print(f"Snapshot contains {publish_snapshot(db)} orbital records.")
-            for row in db.execute("SELECT key,status FROM provider_state ORDER BY key"):
+            failed = False
+            for row in db.execute("""SELECT key,status,failures FROM provider_state
+                                     WHERE key='CelesTrak' OR key LIKE 'CelesTrak:%'
+                                     ORDER BY key"""):
                 print(f"{row['key']}: {row['status']}")
+                failed |= bool(row["failures"] or row["status"].startswith("Paused"))
+            if failed:
+                print("CelesTrak checks failed or are paused. The last good records were kept.", file=sys.stderr)
+                return 1
     else:
         uri = args.db.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
@@ -71,4 +79,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
