@@ -353,7 +353,7 @@ def test_dashboard_empty_and_populated(db_path, gp, monkeypatch):
         "Combined apogee perigee").run()
     altitude_traces = json.loads(app.get("plotly_chart")[0].proto.spec)["data"]
     assert len(altitude_traces) == 4
-    assert {trace["line"]["dash"] for trace in altitude_traces} == {"solid", "dash"}
+    assert {trace["line"]["dash"] for trace in altitude_traces} == {"solid", "dot"}
     app.sidebar.radio[0].set_value("Formation").run()
     assert not app.exception
     app.sidebar.radio[0].set_value("Ground tracks & passes").run()

@@ -479,7 +479,7 @@ def history(rows, experiment_rows=None):
         paired = plotted.melt(id_vars=[EPOCH, "Satellite", "Segment", "Providers"],
                              value_vars=metrics, var_name="Orbital point", value_name="Altitude (km)")
         chart = px.line(paired, y="Altitude (km)", line_dash="Orbital point",
-                        line_dash_map={altitude_pair[0]: "solid", altitude_pair[1]: "dash"},
+                        line_dash_map={altitude_pair[0]: "solid", altitude_pair[1]: "dot"},
                         **chart_options)
     else:
         chart = px.line(plotted, y=key, **chart_options)
@@ -487,7 +487,7 @@ def history(rows, experiment_rows=None):
     chart.update_layout(height=430, legend_title_text=None)
     render_chart(chart)
     if key == combined_altitude:
-        st.caption("Solid lines show perigee. Dashed lines show apogee. Each satellite has its own color.")
+        st.caption("Solid lines show perigee. Dotted lines show apogee. Each satellite has its own color.")
     st.caption("Markers show recorded epochs. Lines break when observations are more than 24 hours apart.")
     if len(plotted) < len(observations):
         st.caption(f"Showing {len(plotted):,} of {len(observations):,} epochs for faster drawing. Exports include every record in the selected range.")
