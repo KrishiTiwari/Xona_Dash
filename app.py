@@ -31,7 +31,8 @@ from store import (EXPERIMENT_ID, EXPERIMENT_NAME, ROOT, SATELLITES, database,
                    database_path, experimental_elements, initialize, public_mode, utc)
 from worker import import_public_snapshot
 
-st.set_page_config(page_title="Xona Pulsar Monitor", layout="wide")
+DASHBOARD_NAME = "Satellite Monitoring Tool"
+st.set_page_config(page_title=DASHBOARD_NAME, layout="wide")
 try:
     hosted_credentials = st.secrets.get("space_track")
     history_settings = st.secrets.get("history_import")
@@ -1169,12 +1170,24 @@ def constellation_status(rendered_ids):
 
 
 with st.sidebar:
-    st.html('<div class="pulsar-brand">Xona Pulsar Monitor</div>')
-    page_names = list(PAGES)
-    requested_page = st.query_params.get("page", page_names[0])
-    page = st.radio("Dashboard", page_names,
-                    index=page_names.index(requested_page) if requested_page in PAGES else 0,
-                    label_visibility="collapsed")
+    st.html(f'<div class="pulsar-brand">{DASHBOARD_NAME}</div>')
+    sections = {
+        "Xona": ("Overview", "Orbital history", "Formation", "Ground tracks & passes",
+                 "Manoeuvre screening", "Data acquisition"),
+        "Experimental": ("Experimental",),
+    }
+    requested_page = st.query_params.get("page", "Overview")
+    page = st.session_state.get("dashboard_page", requested_page if requested_page in PAGES else "Overview")
+
+    def navigate(key):
+        st.session_state.dashboard_page = st.session_state[key]
+
+    for section, pages in sections.items():
+        key = f"navigation_{section}"
+        st.session_state[key] = page if page in pages else None
+        with st.expander(section, expanded=page in pages):
+            st.radio(f"{section} pages", pages, index=None, key=key,
+                     on_change=navigate, args=(key,), label_visibility="collapsed")
 heading, description = PAGES[page]
 st.html(f'<header class="pulsar-hero"><h1>{heading}</h1><p>{description}</p></header>')
 

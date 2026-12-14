@@ -397,7 +397,7 @@ def test_public_dashboard_uses_isolated_data_and_disables_manual_refresh(
     assert launch.call_args.args[0][-1] == "--loop"
     for page in ("Orbital history", "Formation", "Ground tracks & passes",
                  "Manoeuvre screening", "Data acquisition"):
-        app.sidebar.radio[0].set_value(page).run()
+        app.sidebar.radio[int(page == "Experimental")].set_value(page).run()
         assert not app.exception, page
     with database(path) as db:
         assert db.execute("SELECT count(DISTINCT satellite) FROM elements").fetchone()[0] == 7
@@ -534,7 +534,8 @@ def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
     app = AppTest.from_file(ROOT / "app.py", default_timeout=120).run()
     assert not app.exception
     assert not app.get("plotly_chart")
-    app.sidebar.radio[0].set_value("Experimental").run()
+    assert [section.label for section in app.sidebar.expander] == ["Xona", "Experimental"]
+    app.sidebar.radio[1].set_value("Experimental").run()
     assert not app.exception
     assert any("EOSSAT1" in item.value for item in app.subheader)
     next(item for item in app.selectbox if item.label == "Orbital parameter").set_value("Mean anomaly (°)").run()
