@@ -443,8 +443,10 @@ def history(rows, experiment_rows=None):
     data = data.copy()
     data["Unwrapped RAAN (°)"] = data.groupby("NORAD ID")["RAAN (°)"].transform(
         lambda angles: np.rad2deg(np.unwrap(np.deg2rad(angles))))
+    altitude_pair = ("Perigee altitude (km)", "Apogee altitude (km)")
+    combined_altitude = "Combined apogee perigee"
     choices = ["Mean altitude (km)", "Semi-major axis (km)", "RAAN (°)", "Unwrapped RAAN (°)",
-               "Inclination (°)", "Eccentricity", "Perigee altitude (km)", "Apogee altitude (km)",
+               "Inclination (°)", "Eccentricity", combined_altitude,
                "Mean motion (rev/day)", "Period (min)", "BSTAR", "J2 RAAN drift (°/day)",
                "Mean argument of latitude (°)"]
     if experiment_rows is not None:
@@ -453,8 +455,9 @@ def history(rows, experiment_rows=None):
                        help="Choose what to plot over time. The explanation below updates when you change the selection.")
     if key in EXPERIMENT_FIELDS:
         data[key] = [json.loads(row["omm"])[EXPERIMENT_FIELDS[key]] for row in records]
+    metrics = altitude_pair if key == combined_altitude else (key,)
     explain("What does this chart show?", [
-        (key, ORBIT_TERMS[key]),
+        *((metric, ORBIT_TERMS[metric]) for metric in metrics),
         ("Dots and lines", "Each dot is a saved observation. The line helps you follow changes between observations. A break means the records are more than 24 hours apart."),
         ("GP records and providers", "General Perturbations (GP) records are fitted estimates of the orbit. Providers are the services that supplied the records, such as Space-Track and CelesTrak."),
     ])
@@ -464,13 +467,27 @@ def history(rows, experiment_rows=None):
     intervals = observations.groupby("NORAD ID")[EPOCH].diff()
     segments = intervals.gt(ORBITAL_HISTORY_GAP).groupby(observations["NORAD ID"]).cumsum()
     observations["Segment"] = observations["NORAD ID"].astype(str) + "-" + segments.astype(str)
-    plotted = plot_history_sample(observations, key) if experiment_rows is not None else observations
-    chart = px.line(plotted, x=EPOCH, y=key, color="Satellite", line_group="Segment",
-                    markers=True, color_discrete_map=COLORS,
-                    hover_data={"Providers": True, "Segment": False})
+    plotted = observations
+    if experiment_rows is not None:
+        sampled_indices = pd.Index([])
+        for metric in metrics:
+            sampled_indices = sampled_indices.union(plot_history_sample(observations, metric).index)
+        plotted = observations.loc[observations.index.isin(sampled_indices)]
+    chart_options = dict(x=EPOCH, color="Satellite", line_group="Segment", markers=True,
+                         color_discrete_map=COLORS, hover_data={"Providers": True, "Segment": False})
+    if key == combined_altitude:
+        paired = plotted.melt(id_vars=[EPOCH, "Satellite", "Segment", "Providers"],
+                             value_vars=metrics, var_name="Orbital point", value_name="Altitude (km)")
+        chart = px.line(paired, y="Altitude (km)", line_dash="Orbital point",
+                        line_dash_map={altitude_pair[0]: "solid", altitude_pair[1]: "dash"},
+                        **chart_options)
+    else:
+        chart = px.line(plotted, y=key, **chart_options)
     chart.update_traces(marker_size=5, line_width=2)
     chart.update_layout(height=430, legend_title_text=None)
     render_chart(chart)
+    if key == combined_altitude:
+        st.caption("Solid lines show perigee. Dashed lines show apogee. Each satellite has its own color.")
     st.caption("Markers show recorded epochs. Lines break when observations are more than 24 hours apart.")
     if len(plotted) < len(observations):
         st.caption(f"Showing {len(plotted):,} of {len(observations):,} epochs for faster drawing. Exports include every record in the selected range.")

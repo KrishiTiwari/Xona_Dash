@@ -349,6 +349,11 @@ def test_dashboard_empty_and_populated(db_path, gp, monkeypatch):
     assert len(app.get("plotly_chart")) == 1
     app.sidebar.radio[0].set_value("Orbital history").run()
     assert not app.exception
+    next(item for item in app.selectbox if item.label == "Orbital parameter").set_value(
+        "Combined apogee perigee").run()
+    altitude_traces = json.loads(app.get("plotly_chart")[0].proto.spec)["data"]
+    assert len(altitude_traces) == 4
+    assert {trace["line"]["dash"] for trace in altitude_traces} == {"solid", "dash"}
     app.sidebar.radio[0].set_value("Formation").run()
     assert not app.exception
     app.sidebar.radio[0].set_value("Ground tracks & passes").run()
@@ -541,6 +546,11 @@ def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
     next(item for item in app.selectbox if item.label == "Orbital parameter").set_value("Mean anomaly (°)").run()
     assert not app.exception
     assert len(app.get("plotly_chart")) == 1
+    next(item for item in app.selectbox if item.label == "Orbital parameter").set_value(
+        "Combined apogee perigee").run()
+    altitude_traces = json.loads(app.get("plotly_chart")[0].proto.spec)["data"]
+    assert len(altitude_traces) == 2
+    assert altitude_traces[0]["x"] == altitude_traces[1]["x"]
     next(item for item in app.radio if item.label == "Experimental view").set_value("Manoeuvre screening").run()
     assert not app.exception
     assert any("Low confidence" in message.value for message in app.warning)
