@@ -1028,7 +1028,8 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
 @st.cache_resource(show_spinner=False)
 def start_hosted_worker(db_path):
     process = subprocess.Popen([sys.executable, "-u", str(ROOT / "worker.py"), "--loop"],
-                               cwd=ROOT, env={**os.environ, "XONA_DB": str(db_path)})
+                               cwd=ROOT, env={**os.environ, "XONA_DB": str(db_path),
+                                              "XONA_FETCH_PUBLISHED_SNAPSHOT": "1"})
     atexit.register(process.terminate)
     return process
 

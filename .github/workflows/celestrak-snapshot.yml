@@ -2,7 +2,9 @@ name: Update CelesTrak snapshot
 
 on:
   schedule:
-    - cron: "19 */2 * * *"
+    # Check for due work twice an hour. The cached worker state limits CelesTrak
+    # downloads to one check per satellite every two hours.
+    - cron: "19,49 * * * *"
   workflow_dispatch:
 
 permissions:

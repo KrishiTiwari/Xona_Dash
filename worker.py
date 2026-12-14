@@ -21,7 +21,8 @@ from store import (EXPERIMENT_ID, EXPERIMENT_LAUNCH, ROOT, SATELLITES, database,
 
 SPACE = "https://www.space-track.org"
 CELES = "https://celestrak.org/NORAD/elements/gp.php"
-REQUEST_SPACING = {"Space-Track": 13, "CelesTrak": 4}
+REQUEST_SPACING = {"Space-Track": 13, "CelesTrak": 4, "GitHub": 1}
+PUBLISHED_SNAPSHOT = "https://raw.githubusercontent.com/KrishiTiwari/Xona_Dash/main/celestrak_snapshot.json"
 
 
 class ProviderError(Exception):
@@ -201,19 +202,30 @@ def celestrak(session, satellite):
     return list(reader)
 
 
-def import_public_snapshot(db):
-    rows = read_snapshot()
+def import_public_snapshot(db, rows=None):
+    rows = read_snapshot() if rows is None else rows
+    if not isinstance(rows, list):
+        raise RecordError("Published CelesTrak snapshot must contain a list")
     if not rows:
-        return
+        return 0
     digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
     previous = db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot_digest'").fetchone()
     if previous and previous["value"] == digest:
-        return
+        return 0
     updated = max(utc(row["collected_at"]) for row in rows)
+    saved = db.execute("SELECT value FROM worker WHERE key='celestrak_snapshot'").fetchone()
     with db:
-        ingest(db, [row["elements"] for row in rows], "CelesTrak", SATELLITES)
+        added = ingest(db, [row["elements"] for row in rows], "CelesTrak", SATELLITES)
         db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
-                       [("celestrak_snapshot", updated), ("celestrak_snapshot_digest", digest)])
+                       [("celestrak_snapshot", max(updated, saved["value"]) if saved else updated),
+                        ("celestrak_snapshot_digest", digest)])
+    return added
+
+
+def sync_published_snapshot(db, session):
+    acquire(db, "GitHub:celestrak-snapshot", 900,
+            lambda: checked(session.get(PUBLISHED_SNAPSHOT, timeout=(5, 15), allow_redirects=False)).json(),
+            lambda rows: import_public_snapshot(db, rows))
 
 
 def eligible(db, key):
@@ -513,6 +525,8 @@ def main():
                 with db:
                     db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
                                    [("heartbeat", utc()), ("space_configured", str(bool(space)))])
+                if args.loop and os.getenv("XONA_FETCH_PUBLISHED_SNAPSHOT") == "1":
+                    sync_published_snapshot(db, public)
                 request = db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()
                 if (not hosted and (args.refresh or args.loop) and request
                         and json.loads(request["value"])["status"] == "pending"):
