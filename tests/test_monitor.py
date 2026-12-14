@@ -440,6 +440,28 @@ def test_public_snapshot_excludes_private_data_and_imports_idempotently(db_path,
         assert db.execute("SELECT count(*) FROM elements").fetchone()[0] == 2
 
 
+def test_hosted_worker_restarts_with_backoff(tmp_path, monkeypatch):
+    import hosted_worker
+
+    now = 100
+    monkeypatch.setattr(hosted_worker, "monotonic", lambda: now)
+    first, replacement = Mock(), Mock()
+    first.poll.return_value = None
+    replacement.poll.return_value = None
+    launch = Mock(side_effect=[first, replacement])
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    worker = hosted_worker.HostedWorker(tmp_path, tmp_path / "test.sqlite3")
+    assert worker.ensure_running()
+    first.poll.return_value = 1
+    assert not worker.ensure_running()
+    assert launch.call_count == 1
+    now += 30
+    assert worker.ensure_running()
+    assert launch.call_count == 2
+    assert worker.ensure_running()
+    assert launch.call_count == 2
+
+
 def test_authenticated_host_enables_worker_and_manual_refresh(db_path, monkeypatch):
     monkeypatch.setenv("SPACETRACK_USER", "")
     monkeypatch.setenv("SPACETRACK_PASSWORD", "")

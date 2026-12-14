@@ -1,5 +1,4 @@
 """Streamlit dashboard backed by stored orbital records and an acquisition worker."""
-import atexit
 import hmac
 import json
 import logging
@@ -23,6 +22,7 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     ground_latlon, observer_elevation, observer_frame, observer_geometry,
                     orbit_view_positions, sample_track, visibility_dop)
 from history_archive import MAX_ARCHIVE_BYTES, restore_history
+from hosted_worker import HostedWorker
 from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
@@ -1026,12 +1026,14 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
 
 
 @st.cache_resource(show_spinner=False)
-def start_hosted_worker(db_path):
-    process = subprocess.Popen([sys.executable, "-u", str(ROOT / "worker.py"), "--loop"],
-                               cwd=ROOT, env={**os.environ, "XONA_DB": str(db_path),
-                                              "XONA_FETCH_PUBLISHED_SNAPSHOT": "1"})
-    atexit.register(process.terminate)
-    return process
+def hosted_worker(db_path):
+    return HostedWorker(ROOT, db_path)
+
+
+@st.fragment(run_every=15)
+def monitor_hosted_worker():
+    if not hosted_worker(database_path()).ensure_running():
+        st.warning("Automatic data collection is restarting. Stored records remain available.")
 
 
 @st.cache_resource(show_spinner=False)
@@ -1187,13 +1189,6 @@ def show():
         except (OSError, sqlite3.Error, ValueError, KeyError):
             logging.exception("Could not load the public CelesTrak snapshot")
             st.warning("The saved CelesTrak snapshot is unavailable.")
-    if hosted and os.getenv("XONA_EXTERNAL_WORKER") != "1":
-        try:
-            if start_hosted_worker(database_path()).poll() is not None:
-                st.warning("Automatic data collection has stopped. Stored records remain available.")
-        except OSError:
-            logging.exception("Could not start the public acquisition worker")
-            st.warning("Automatic data collection is unavailable.")
     try:
         catalog_id = experimental_picker() if page == "Experimental" else EXPERIMENT_ID
         metadata, rows = load(page, catalog_id)
@@ -1226,6 +1221,8 @@ def show():
         status(metadata)
 
 
+if (public_mode() or private_host) and os.getenv("XONA_EXTERNAL_WORKER") != "1":
+    monitor_hosted_worker()
 if page == "Data acquisition":
     st.fragment(show, run_every=45)()
 else:
