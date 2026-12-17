@@ -18,9 +18,22 @@ from coverage_search import search_coverage
 from ground import (EARTH_RADIUS_KM, find_passes, ground_latlon, observer_elevation,
                     observer_geometry, orbit_view_positions, sample_track, teme_to_earth,
                     visibility_dop)
-from manoeuvres import compare_orbital_fits, group_candidates, rtn_residual, screen_series
+from manoeuvres import compare_orbital_fits, group_candidates, rtn_residual, screen_series, sustained_rises
 from orbit import RADIUS, metrics, plane_separation, propagate, wrapped_difference
 from store import ROOT, database, initialize, normalize, utc
+
+
+def test_sustained_rise_distinguishes_gradual_climb_from_one_jump():
+    epochs = pd.date_range("2026-01-01", periods=14, tz="UTC")
+    gradual, _ = screen_series(pd.Series([7000 + i * 0.2 for i in range(14)], index=epochs), 0.25)
+    assert not gradual["Candidate"].any()
+    assert len(sustained_rises(gradual["Observed"])) == 1
+    jump, _ = screen_series(pd.Series([7000] * 7 + [7002] * 7, index=epochs), 0.25)
+    assert not sustained_rises(jump["Observed"])
+    assert not sustained_rises(pd.Series([7000 - i * 0.2 for i in range(14)], index=epochs))
+    interrupted = pd.Series([7000, 7000.3, 7000.6, 7001.8, 7002.1],
+                            index=epochs[[0, 1, 2, 7, 8]])
+    assert not sustained_rises(interrupted)
 
 
 @pytest.fixture
@@ -543,6 +556,7 @@ def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
     app.sidebar.radio[1].set_value("Experimental").run()
     assert not app.exception
     assert any("EOSSAT1" in item.value for item in app.subheader)
+    assert any("ISS validation example" in item.label for item in app.expander)
     next(item for item in app.selectbox if item.label == "Orbital parameter").set_value("Mean anomaly (°)").run()
     assert not app.exception
     assert len(app.get("plotly_chart")) == 1

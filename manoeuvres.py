@@ -11,6 +11,42 @@ MIN_BASELINE = 8
 SPARSE_INTERVAL = pd.Timedelta(hours=24)
 DEFAULT_SCORE = 6.0
 COMPARISON_TOLERANCE = pd.Timedelta(hours=6)
+SUSTAINED_MIN_RISE_KM = 0.5
+
+
+def sustained_rises(values, minimum_rise=SUSTAINED_MIN_RISE_KM):
+    """Find persistent increases in daily semi-major axis medians."""
+    events = []
+    gaps = values.index.to_series().diff().gt(pd.Timedelta(days=3)).cumsum()
+    for _, segment in values.groupby(gaps):
+        if len(segment) < 5:
+            continue
+        daily = segment.resample("D").median().dropna()
+        steps = daily.diff()
+        positive = steps.clip(lower=0).rolling(4)
+        initial = daily.rolling(2).median().shift(3)
+        final = daily.rolling(2).median()
+        candidates = ((steps.gt(0).rolling(4).sum() >= 3)
+                      & (final - initial >= minimum_rise)
+                      & (positive.max() <= 0.65 * positive.sum()))
+        segment_events = []
+        for end in np.flatnonzero(candidates.to_numpy()):
+            start_day, end_day = daily.index[[end - 4, end]]
+            if end_day - start_day > pd.Timedelta(days=8):
+                continue
+            start_level, end_level = initial.iloc[end], final.iloc[end]
+            sparse = end_day - start_day > pd.Timedelta(days=4)
+            if segment_events and start_day <= segment_events[-1]["end"]:
+                event = segment_events[-1]
+                if end_level - event["initial"] >= minimum_rise:
+                    event["end"] = end_day
+                    event["rise"] = end_level - event["initial"]
+                    event["low_confidence"] |= sparse
+                    continue
+            segment_events.append({"start": start_day, "end": end_day, "initial": start_level,
+                                   "rise": end_level - start_level, "low_confidence": sparse})
+        events.extend(segment_events)
+    return events
 
 
 def screen_series(values, minimum_change, threshold=DEFAULT_SCORE):

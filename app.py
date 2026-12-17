@@ -24,7 +24,7 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
 from history_archive import MAX_ARCHIVE_BYTES, restore_history
 from hosted_worker import HostedWorker
 from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
-                        group_candidates, screen_series)
+                        group_candidates, screen_series, sustained_rises)
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
 from store import (EXPERIMENT_ID, EXPERIMENT_NAME, ROOT, SATELLITES, database,
@@ -998,6 +998,21 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
     if display_range:
         events = [(kind, metric, event) for kind, metric, event in events
                   if event["start"] < range_end and event["end"] >= range_start]
+    st.subheader("Sustained orbit rises")
+    st.caption("Checks five daily median semi-major-axis values within eight days. The rise must span several days and total at least 0.5 km between the first and last two-day medians. This measures a trend in fitted orbital records. Confirmation of a burn requires independent evidence.")
+    rises = sustained_rises(data["Semi-major axis (km)"])
+    if display_range:
+        rises = [rise for rise in rises if rise["start"] < range_end
+                 and rise["end"] + pd.Timedelta(days=1) > range_start]
+    if rises:
+        st.dataframe(pd.DataFrame([
+            {"Start date (UTC)": rise["start"].date(), "End date (UTC)": rise["end"].date(),
+             "Semi-major axis rise (km)": round(rise["rise"], 3),
+             "Coverage": "Missing days" if rise["low_confidence"] else "Daily observations"}
+            for rise in rises
+        ]), hide_index=True, width="stretch")
+    else:
+        st.info("No sustained orbit rises found in this view.")
     st.subheader("Candidate events")
     if events:
         checks = fit_evidence(catalog_id, history_records, tuple(sorted(flagged_epochs)),
@@ -1137,6 +1152,18 @@ def experimental(metadata, records, catalog_id):
     target = metadata.get("target", {})
     name = target.get("name", EXPERIMENT_NAME if catalog_id == EXPERIMENT_ID else f"Satellite {catalog_id}")
     st.subheader(f"{name} · NORAD {catalog_id}")
+    with st.expander("ISS validation example · NORAD 25544"):
+        st.markdown("**6–11 June 2016 (UTC).** The sustained-rise check found a **0.70 km** increase "
+                    "in semi-major axis between the first and last two-day medians. The abrupt detector "
+                    "flagged zero candidates in that interval when run on the saved ISS history.")
+        st.caption("Historical verification example. The measurements are daily medians derived from "
+                   "Space-Track GP records. A change in these records is evidence of an orbital trend.")
+        st.table(pd.DataFrame({
+            "Date (UTC)": [f"2016-06-{day:02}" for day in range(6, 12)],
+            "Median semi-major axis (km)": [
+                6781.006783, 6780.980626, 6781.383463, 6781.683633, 6781.700583, 6781.687530,
+            ],
+        }).round(3))
     through = target.get("through_date")
     if target.get("queued_at"):
         experimental_progress(catalog_id)
