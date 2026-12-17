@@ -9,6 +9,7 @@ import sys
 from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from importlib import reload
 
 import numpy as np
 import pandas as pd
@@ -16,6 +17,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
+import manoeuvres as manoeuvre_analysis
 
 from coverage_search import search_coverage
 from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
@@ -24,7 +26,7 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
 from history_archive import MAX_ARCHIVE_BYTES, restore_history
 from hosted_worker import HostedWorker
 from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
-                        group_candidates, screen_series, sustained_rises)
+                        group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
 from store import (EXPERIMENT_ID, EXPERIMENT_NAME, ROOT, SATELLITES, database,
@@ -1000,7 +1002,11 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
                   if event["start"] < range_end and event["end"] >= range_start]
     st.subheader("Sustained orbit rises")
     st.caption("Checks five daily median semi-major-axis values within eight days. The rise must span several days and total at least 0.5 km between the first and last two-day medians. This measures a trend in fitted orbital records. Confirmation of a burn requires independent evidence.")
-    rises = sustained_rises(data["Semi-major axis (km)"])
+    detector = getattr(manoeuvre_analysis, "sustained_rises", None)
+    if detector is None:
+        # A running Streamlit process can retain the module from before a Git update.
+        detector = getattr(reload(manoeuvre_analysis), "sustained_rises", None)
+    rises = detector(data["Semi-major axis (km)"]) if detector else []
     if display_range:
         rises = [rise for rise in rises if rise["start"] < range_end
                  and rise["end"] + pd.Timedelta(days=1) > range_start]
@@ -1011,6 +1017,8 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
              "Coverage": "Missing days" if rise["low_confidence"] else "Daily observations"}
             for rise in rises
         ]), hide_index=True, width="stretch")
+    elif detector is None:
+        st.warning("Sustained-rise screening is temporarily unavailable while the app updates.")
     else:
         st.info("No sustained orbit rises found in this view.")
     st.subheader("Candidate events")

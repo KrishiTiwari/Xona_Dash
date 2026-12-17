@@ -537,7 +537,8 @@ def test_history_archive_restores_records_and_checkpoints(db_path, gp, tmp_path)
         assert db.execute("SELECT through_date FROM checkpoints").fetchone()[0] == "2026-11-02"
 
 
-def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
+def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp, monkeypatch):
+    import manoeuvres
     from store import EXPERIMENT_ID, SATELLITES, experimental_elements, save_experimental
 
     with database(db_path) as db:
@@ -565,8 +566,10 @@ def test_experimental_dashboard_keeps_eossat1_out_of_xona(db_path, gp):
     altitude_traces = json.loads(app.get("plotly_chart")[0].proto.spec)["data"]
     assert len(altitude_traces) == 2
     assert altitude_traces[0]["x"] == altitude_traces[1]["x"]
+    monkeypatch.delattr(manoeuvres, "sustained_rises")
     next(item for item in app.radio if item.label == "Experimental view").set_value("Manoeuvre screening").run()
     assert not app.exception
+    assert callable(manoeuvres.sustained_rises)
     assert any("Low confidence" in message.value for message in app.warning)
     latest = pd.Timestamp(gp["EPOCH"])
     earlier = latest - pd.Timedelta(days=2)
