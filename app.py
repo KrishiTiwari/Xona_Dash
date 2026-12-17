@@ -75,12 +75,12 @@ FRESHNESS_STYLE = {
 }
 pio.templates["pulsar"] = go.layout.Template(layout={
     "paper_bgcolor": "#132236", "plot_bgcolor": "#132236",
-    "font": {"family": "Arial, sans-serif", "size": 13, "color": "#DCEAF8"},
-    "title": {"font": {"size": 17, "color": "#EAF3FC"}, "x": 0.035},
-    "margin": {"l": 64, "r": 32, "t": 54, "b": 54},
+    "font": {"family": "Source Sans Pro, system-ui, sans-serif", "size": 13, "color": "#DCEAF8"},
+    "title": {"font": {"size": 18, "color": "#F3F8FF"}, "x": 0.035},
+    "margin": {"l": 62, "r": 24, "t": 51, "b": 68},
     "legend": {"orientation": "h", "y": -0.25, "x": 0, "font": {"color": "#BCD0E5"}},
-    "xaxis": {"gridcolor": "#263A51", "zerolinecolor": "#39516B"},
-    "yaxis": {"gridcolor": "#263A51", "zerolinecolor": "#39516B"},
+    "xaxis": {"gridcolor": "#263A51", "zerolinecolor": "#39516B", "tickfont": {"color": "#B9CCE0"}},
+    "yaxis": {"gridcolor": "#263A51", "zerolinecolor": "#39516B", "tickfont": {"color": "#B9CCE0"}},
     "hoverlabel": {"bgcolor": "#1A2C43", "bordercolor": "#3C5870", "font_color": "#EAF3FC"},
 })
 

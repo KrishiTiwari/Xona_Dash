@@ -1,10 +1,10 @@
 .stApp {
-    background: #0b1422;
+    background: radial-gradient(ellipse at 90% 0%, #112439 0, #0b1422 45rem);
 }
 
 [data-testid="stMainBlockContainer"] {
     max-width: 1440px;
-    padding-top: 3.8rem;
+    padding-top: 3.4rem;
     padding-bottom: 3rem;
 }
 
@@ -14,21 +14,29 @@
 
 .pulsar-brand {
     color: #eaf3fc;
-    font-size: 1.14rem;
+    font-size: 1.04rem;
     font-weight: 700;
     letter-spacing: -0.025em;
-    margin: 0.25rem 0 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin: 0.25rem 0 0.9rem;
+    padding-block-end: 1rem;
+    border-bottom: 1px solid #24364d;
 }
 
 .pulsar-brand::before {
     background: #59d8d3;
     border-radius: 50%;
     content: "";
-    display: inline-block;
-    height: 0.55rem;
-    margin-right: 0.55rem;
-    width: 0.55rem;
-    vertical-align: 0.12rem;
+    flex: 0 0 0.6rem;
+    height: 0.6rem;
+    box-shadow: 0 0 0 4px #59d8d324;
+}
+
+[data-testid="stSidebar"] [data-testid="stExpander"] summary {
+    color: #d8e7f6;
+    font-weight: 650;
 }
 
 [data-testid="stSidebar"] [role="radiogroup"] label {
@@ -46,12 +54,15 @@
     border-color: #2a5761;
 }
 
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:focus-visible),
+button:focus-visible {
+    outline: 2px solid #59d8d3;
+    outline-offset: 2px;
+}
+
 .pulsar-hero {
-    background: linear-gradient(110deg, #142438 0%, #102131 68%, #112c37 100%);
-    border: 1px solid #284056;
-    border-left: 3px solid #59d8d3;
-    border-radius: 0.8rem;
-    padding: clamp(1.05rem, 2vw, 1.7rem);
+    border-bottom: 1px solid #284056;
+    padding: 0.4rem 0 clamp(1rem, 2vw, 1.45rem);
 }
 
 .pulsar-hero h1 {
@@ -87,9 +98,13 @@
 }
 
 [data-testid="stMetric"] {
-    background-color: #132236;
+    background: linear-gradient(145deg, #172941, #132236 72%);
     border-color: #284056;
     border-radius: 0.72rem;
+}
+
+[data-testid="stMetricLabel"] {
+    color: #b9cce0;
 }
 
 [data-testid="stMetricValue"] {
@@ -125,17 +140,31 @@
 
 .pulsar-table th,
 .pulsar-table td {
-    padding: 0.48rem 0.65rem;
+    padding: 0.65rem 0.75rem;
     text-align: left;
     white-space: nowrap;
 }
 
 .pulsar-table th {
     background: #1a2c43;
+    color: #d5e4f4;
+}
+
+.pulsar-table tbody tr:nth-child(odd) {
+    background: #142237;
+}
+
+.pulsar-table tbody tr:nth-child(even) {
+    background: #101d2e;
+}
+
+.pulsar-table tbody tr + tr {
+    border-top: 1px solid #263a51;
 }
 
 @media (max-width: 680px) {
     [data-testid="stMainBlockContainer"] {
+        padding-top: 3.1rem;
         padding-inline: 0.9rem;
     }
 
