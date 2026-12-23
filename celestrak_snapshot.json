@@ -522,6 +522,24 @@
     }
   },
   {
+    "collected_at": "2026-12-23T22:56:11.961361+00:00",
+    "elements": {
+      "MEAN_MOTION": "15.21203371",
+      "ECCENTRICITY": ".0001789",
+      "INCLINATION": "97.4850",
+      "RA_OF_ASC_NODE": "110.4466",
+      "ARG_OF_PERICENTER": "223.2495",
+      "MEAN_ANOMALY": "136.8600",
+      "BSTAR": ".49387E-4",
+      "MEAN_MOTION_DOT": ".1032E-4",
+      "MEAN_MOTION_DDOT": "0",
+      "NORAD_CAT_ID": "64541",
+      "EPOCH": "2026-12-23T06:17:23.860608",
+      "OBJECT_NAME": "PULSAR-0",
+      "OBJECT_ID": "2025-135P"
+    }
+  },
+  {
     "collected_at": "2026-12-23T17:54:55.769824+00:00",
     "elements": {
       "MEAN_MOTION": "15.21203371",
