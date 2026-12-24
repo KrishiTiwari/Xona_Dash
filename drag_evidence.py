@@ -1,12 +1,7 @@
 """Shared orbit-rise screening and observed space-weather context."""
-from io import BytesIO
-
 import pandas as pd
-import requests
 
-SPACE_WEATHER_URL = "https://celestrak.org/SpaceData/SW-Last5Years.csv"
-HISTORICAL_WEATHER_URL = "https://celestrak.org/SpaceData/SW-All.csv"
-WEATHER_FORMAT_URL = "https://celestrak.org/SpaceData/SpaceWx-format.php"
+from space_weather import ARCHIVE
 MIN_STEP_KM = 0.05
 KP_STORM_THRESHOLD = 5.0
 
@@ -52,29 +47,11 @@ def orbit_raise_evidence(values):
     return result.loc[step.ge(minimum) & persistent_gain.ge(step / 2)]
 
 
-def fetch_observed_weather(historical=False):
-    """Fetch the public archive on demand, without including forecast rows."""
-    url = HISTORICAL_WEATHER_URL if historical else SPACE_WEATHER_URL
-    response = requests.get(url, timeout=(3, 8))
-    response.raise_for_status()
-    return parse_observed_weather(response.content)
-
-
-def parse_observed_weather(content):
-    kp_columns = [f"KP{period}" for period in range(1, 9)]
-    columns = ["DATE", "AP_AVG", "F10.7_OBS", "F10.7_DATA_TYPE", *kp_columns]
-    raw = pd.read_csv(BytesIO(content), usecols=columns)
-    observed = raw.loc[raw["F10.7_DATA_TYPE"].eq("OBS")].copy()
-    observed.index = pd.to_datetime(observed["DATE"], utc=True)
-    kp = observed[kp_columns].apply(pd.to_numeric, errors="coerce")
-    kp = kp.where(kp.ge(0) & kp.le(90))
-    # Archive integers use 3 and 7 for one third and two thirds of a Kp unit.
-    peak = kp.max(axis=1, skipna=False)
-    return pd.DataFrame({
-        "Peak Kp": (peak / 10 * 3).round() / 3,
-        "Mean Ap": pd.to_numeric(observed["AP_AVG"], errors="coerce"),
-        "Mean F10.7 (sfu)": pd.to_numeric(observed["F10.7_OBS"], errors="coerce"),
-    }).sort_index()
+def read_observed_weather():
+    columns = ["Date", "Peak Kp", "Mean Ap", "Mean F10.7 (sfu)"]
+    weather = pd.read_csv(ARCHIVE, usecols=columns, index_col="Date")
+    weather.index = pd.to_datetime(weather.index, utc=True)
+    return weather.sort_index()
 
 
 def preceding_weather(weather, day):

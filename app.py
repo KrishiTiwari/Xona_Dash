@@ -16,14 +16,12 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
-import requests
 import streamlit as st
 import manoeuvres as manoeuvre_analysis
 
 from coverage_search import search_coverage
 from drag_evidence import (DOCUMENTED_EVENTS, KP_STORM_THRESHOLD, MIN_STEP_KM,
-                           WEATHER_FORMAT_URL, fetch_observed_weather, orbit_raise_evidence,
-                           preceding_weather)
+                           orbit_raise_evidence, preceding_weather, read_observed_weather)
 from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     ground_latlon, observer_elevation, observer_frame, observer_geometry,
                     orbit_view_positions, sample_track, visibility_dop)
@@ -33,6 +31,7 @@ from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbi
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
+from space_weather import ARCHIVE as WEATHER_ARCHIVE, GFZ_CITATION_URL
 from store import (EXPERIMENT_ID, EXPERIMENT_NAME, ROOT, SATELLITES, database,
                    database_path, experimental_elements, initialize, public_mode, utc)
 from worker import import_public_snapshot
@@ -918,14 +917,9 @@ def fit_evidence(catalog_id, history_records, flagged_epochs, scored_epochs):
     return compare_orbital_fits(catalog_id, records, set(flagged_epochs), set(scored_epochs))
 
 
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def observed_weather():
-    return fetch_observed_weather()
-
-
-@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
-def historical_weather():
-    return fetch_observed_weather(historical=True)
+@st.cache_data(show_spinner=False)
+def observed_weather(snapshot_modified):
+    return read_observed_weather()
 
 
 @st.cache_data(max_entries=16, show_spinner=False)
@@ -972,14 +966,14 @@ def drag_evidence_panel(catalog_id, values, display_range):
             return
 
         weather = None
-        if st.checkbox("Load observed space weather", key=f"drag_weather_{catalog_id}"):
+        if st.checkbox("Show observed space weather", key=f"drag_weather_{catalog_id}"):
             try:
-                with st.spinner("Loading CelesTrak space weather…"):
-                    archive_cutoff = pd.Timestamp.now(tz="UTC").normalize() - pd.DateOffset(years=5)
-                    needs_archive = candidates.index.min() - pd.Timedelta(days=7) < archive_cutoff
-                    weather = historical_weather() if needs_archive else observed_weather()
-            except (requests.RequestException, ValueError):
-                st.warning("CelesTrak space weather is unavailable. Orbital results are still shown.")
+                weather = observed_weather(WEATHER_ARCHIVE.stat().st_mtime_ns)
+                st.caption(f"Saved GFZ space weather through {weather.index.max():%d %b %Y} UTC. "
+                           "Recent geomagnetic readings may be preliminary.")
+            except (OSError, ValueError):
+                logging.exception("Could not read the saved GFZ space-weather snapshot")
+                st.warning("The saved GFZ space-weather file could not be read. Orbital results are still shown.")
 
         rows = []
         for day, event in candidates.iloc[::-1].iterrows():
@@ -1007,7 +1001,7 @@ def drag_evidence_panel(catalog_id, values, display_range):
         st.markdown("A drag-consistent flag needs faster decay than the satellite’s earlier baseline "
                     "and Kp of at least 5 in that week. The flag describes the evidence available "
                     "from public records. A confirmed purpose requires an operations report. "
-                    f"[CelesTrak data definitions]({WEATHER_FORMAT_URL})")
+                    f"[GFZ data and attribution]({GFZ_CITATION_URL})")
 
 
 def manoeuvres(rows, experiment_rows=None, display_range=None):

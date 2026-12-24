@@ -1,10 +1,11 @@
-name: Update CelesTrak snapshot
+name: Update public data snapshots
 
 on:
   schedule:
     # Check for due work twice an hour. The cached worker state limits CelesTrak
     # downloads to one check per satellite every two hours.
     - cron: "19,49 * * * *"
+    - cron: "29 11 * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,11 @@ jobs:
         id: refresh
         continue-on-error: true
         run: python snapshot.py data/snapshot.sqlite3 --refresh
+      - name: Refresh GFZ space weather
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '29 11 * * *'
+        id: weather
+        continue-on-error: true
+        run: python space_weather.py
       - uses: actions/cache/save@v4
         if: steps.snapshot-cache.outputs.cache-hit != 'true' && hashFiles('data/snapshot.sqlite3') != ''
         with:
@@ -41,15 +47,15 @@ jobs:
           key: ${{ steps.snapshot-cache.outputs.cache-primary-key }}
       - name: Publish updated records
         run: |
-          if git diff --quiet -- celestrak_snapshot.json; then
+          if git diff --quiet -- celestrak_snapshot.json space_weather.csv; then
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- celestrak_snapshot.json
-          git commit -m "Refresh CelesTrak orbital snapshot"
+          git add -- celestrak_snapshot.json space_weather.csv
+          git commit -m "Refresh public data snapshots"
           git pull --rebase origin main
           git push origin HEAD:main
       - name: Report acquisition failure
-        if: always() && steps.refresh.outcome == 'failure'
+        if: always() && (steps.refresh.outcome == 'failure' || steps.weather.outcome == 'failure')
         run: exit 1

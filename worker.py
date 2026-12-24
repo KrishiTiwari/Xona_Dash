@@ -241,7 +241,7 @@ def paced(db, key):
             time.sleep(remaining)
 
 
-def sync(db, space, public, discovery=False, interleave_experimental=False):
+def sync(db, space, public, discovery=False, interleave_experimental=False, check_celestrak=True):
     ids = ",".join(map(str, SATELLITES))
     if space:
         paced(db, "Space-Track")
@@ -257,6 +257,8 @@ def sync(db, space, public, discovery=False, interleave_experimental=False):
                 acquire(db, f"Space-Track:{kind}", 86400,
                         lambda: space.query(kind, predicates),
                         lambda rows: catalog(db, rows))
+    if not check_celestrak:
+        return
     for satellite in SATELLITES:
         if interleave_experimental:
             process_experimental_request(db, space)
@@ -269,11 +271,15 @@ def sync(db, space, public, discovery=False, interleave_experimental=False):
                     lambda rows: ingest(db, rows, "CelesTrak", {satellite}))
 
 
-def manual_refresh(db, space, public, request_json):
+def manual_refresh(db, space, public, request_json, published_snapshot=False):
     """Run one rate-limited current-data check and store its outcome for the dashboard."""
     request = json.loads(request_json)
     last_log = db.execute("SELECT COALESCE(max(id),0) FROM acquisition_log").fetchone()[0]
-    sync(db, space, public)
+    if published_snapshot:
+        sync_published_snapshot(db, public)
+        sync(db, space, public, check_celestrak=False)
+    else:
+        sync(db, space, public)
     attempts = db.execute("SELECT status,added FROM acquisition_log WHERE id>?", (last_log,)).fetchall()
     request["added"] = sum(row["added"] for row in attempts)
     request["failures"] = sum(row["status"] not in {"OK", "No records"} for row in attempts)
@@ -282,7 +288,8 @@ def manual_refresh(db, space, public, request_json):
     elif attempts:
         request["status"] = "failed" if request["failures"] == len(attempts) else "no_new"
     else:
-        keys = {"CelesTrak": [f"CelesTrak:{satellite}" for satellite in SATELLITES]}
+        keys = ({"GitHub": ["GitHub:celestrak-snapshot"]} if published_snapshot
+                else {"CelesTrak": [f"CelesTrak:{satellite}" for satellite in SATELLITES]})
         if space:
             keys["Space-Track"] = ["Space-Track:current"]
         states = {row["key"]: row for row in db.execute("SELECT key,next,status FROM provider_state")}
@@ -480,6 +487,7 @@ def main():
                       help="Clear a provider pause after reviewing the HTTP error")
     args = parser.parse_args()
     hosted = public_mode()
+    published_snapshot = os.getenv("XONA_FETCH_PUBLISHED_SNAPSHOT") == "1"
     if not hosted:
         load_dotenv(ROOT / ".env")
     user, password = (None, None) if hosted else (
@@ -525,16 +533,17 @@ def main():
                 with db:
                     db.executemany("INSERT OR REPLACE INTO worker VALUES (?,?)",
                                    [("heartbeat", utc()), ("space_configured", str(bool(space)))])
-                if args.loop and os.getenv("XONA_FETCH_PUBLISHED_SNAPSHOT") == "1":
-                    sync_published_snapshot(db, public)
                 request = db.execute("SELECT value FROM worker WHERE key='manual_refresh'").fetchone()
                 if (not hosted and (args.refresh or args.loop) and request
                         and json.loads(request["value"])["status"] == "pending"):
-                    manual_refresh(db, space, public, request["value"])
+                    manual_refresh(db, space, public, request["value"], published_snapshot)
                 elif args.sync or args.loop or args.discover:
+                    if published_snapshot:
+                        sync_published_snapshot(db, public)
                     if args.loop:
                         process_experimental_request(db, space)
-                    sync(db, space, public, discovery=True, interleave_experimental=args.loop)
+                    sync(db, space, public, discovery=True, interleave_experimental=args.loop,
+                         check_celestrak=not published_snapshot)
                 if args.history:
                     if not backfill(db, space):
                         parser.exit(1)
