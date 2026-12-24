@@ -27,7 +27,7 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     orbit_view_positions, sample_track, visibility_dop)
 from history_archive import MAX_ARCHIVE_BYTES, restore_history
 from hosted_worker import HostedWorker
-from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits,
+from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_AXIS_RISE_KM, MIN_BASELINE, compare_orbital_fits,
                         group_candidates, screen_series)
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
@@ -1016,7 +1016,8 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         ("Manoeuvre candidate", "A change large enough to flag for review. The available orbital records give an estimated time interval and can include fitting errors."),
         ("East–west and north–south candidates", "A jump in orbit size, or semi-major axis, can be a clue to a speed change along the orbit. A jump in tilt, or inclination, can be a clue to a change in the orbital plane."),
         ("Rolling median", "The middle value of five nearby observations. It smooths one-off spikes before the app compares consecutive values."),
-        ("MAD score", "A measure of how unusual a change is compared with the satellite’s usual variation. MAD stands for median absolute deviation. A large score in either direction can flag a candidate."),
+        ("Orbit rises", f"A rise of more than {MIN_AXIS_RISE_KM * 1000:g} m in the smoothed orbit size is flagged even when the MAD score is low or unavailable."),
+        ("MAD score", "A measure of how unusual a change is compared with the satellite’s usual variation. MAD stands for median absolute deviation. The score is used for drops in orbit size and changes in inclination."),
         ("Same-time orbit check", "The app uses the older and newer orbit records to estimate the satellite’s position at the same time. It compares the mismatch with other observations of the same satellite that were taken a similar number of hours apart."),
         ("Cadence and low confidence", "Cadence is how often observations are available. Long gaps make it harder to tell when a change happened. Short stretches with too few observations are left unscored."),
     ])
@@ -1024,10 +1025,10 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         controls = st.columns(3)
         threshold = controls[0].number_input("Absolute MAD score", min_value=1.0,
                                              value=DEFAULT_SCORE, step=0.5,
-                                             help="Minimum unusualness score. Increasing this value makes the screen stricter for rises and falls.")
-        axis_min = controls[1].number_input("Minimum semi-major axis change (km)", min_value=0.001,
+                                             help="Minimum unusualness score for orbit drops and inclination changes.")
+        axis_min = controls[1].number_input("Minimum semi-major axis drop (km)", min_value=0.001,
                                            value=0.25, step=0.05, format="%.3f",
-                                           help="The smallest orbit-size change that can be flagged, even if its score is high.")
+                                           help="Smallest drop in orbit size that can be flagged if it also meets the MAD score.")
         inclination_min = controls[2].number_input("Minimum inclination change (°)", min_value=0.001,
                                                    value=0.01, step=0.005, format="%.3f",
                                                    help="The smallest change in tilt that can be flagged, even if its score is high.")
@@ -1042,11 +1043,11 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         return
     data = data.drop_duplicates(EPOCH, keep="last").set_index(EPOCH)
     indicators = [
-        ("East–west candidate", "Semi-major axis (km)", axis_min),
-        ("North–south candidate", "Inclination (°)", inclination_min),
+        ("East–west candidate", "Semi-major axis (km)", axis_min, MIN_AXIS_RISE_KM),
+        ("North–south candidate", "Inclination (°)", inclination_min, None),
     ]
-    results = [(kind, metric, *screen_series(data[metric], minimum, threshold))
-               for kind, metric, minimum in indicators]
+    results = [(kind, metric, *screen_series(data[metric], minimum, threshold, minimum_rise=rise))
+               for kind, metric, minimum, rise in indicators]
     diagnostics = results[0][3]
     cadence = diagnostics["cadence"]
     if display_range:
@@ -1061,7 +1062,8 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
             f"Low confidence where coverage is sparse. {diagnostics['short_segments']} segment(s) "
             f"have fewer than {MIN_BASELINE} usable differences and are unscored. "
             f"{diagnostics['gaps']} gap(s) split the series. Candidate intervals or segment "
-            "cadences longer than 24 hours carry a low-confidence label."
+            "cadences longer than 24 hours and orbit rises with too little baseline for a MAD score "
+            "carry a low-confidence label."
         )
         with st.expander("Sparse coverage intervals"):
             coverage = results[0][2]
@@ -1253,8 +1255,7 @@ def experimental(metadata, records, catalog_id):
     st.subheader(f"{name} · NORAD {catalog_id}")
     with st.expander("ISS validation example · NORAD 25544"):
         st.markdown("**6–11 June 2016 (UTC).** The sustained-rise check found a **0.70 km** increase "
-                    "in semi-major axis between the first and last two-day medians. The abrupt detector "
-                    "flagged zero candidates in that interval when run on the saved ISS history.")
+                    "in semi-major axis between the first and last two-day medians.")
         st.caption("Historical verification example. The measurements are daily medians derived from "
                    "Space-Track GP records. A change in these records is evidence of an orbital trend.")
         st.markdown("NASA confirmed a reboost on **8 June at 14:00 UTC** to prepare for a Soyuz "

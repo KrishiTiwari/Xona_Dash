@@ -10,6 +10,7 @@ MEDIAN_WINDOW = 5
 MIN_BASELINE = 8
 SPARSE_INTERVAL = pd.Timedelta(hours=24)
 DEFAULT_SCORE = 6.0
+MIN_AXIS_RISE_KM = 0.15
 COMPARISON_TOLERANCE = pd.Timedelta(hours=6)
 SUSTAINED_MIN_RISE_KM = 0.5
 
@@ -49,7 +50,7 @@ def sustained_rises(values, minimum_rise=SUSTAINED_MIN_RISE_KM):
     return events
 
 
-def screen_series(values, minimum_change, threshold=DEFAULT_SCORE):
+def screen_series(values, minimum_change, threshold=DEFAULT_SCORE, minimum_rise=None):
     """Return the smoothed series, scored differences and cadence diagnostics."""
     intervals = values.index.to_series().diff()
     cadence = intervals.median()
@@ -72,11 +73,17 @@ def screen_series(values, minimum_change, threshold=DEFAULT_SCORE):
     score = (deviations / scale).where(supported)
     local_cadence = intervals.mask(gaps).groupby(segment).transform("median")
     weak = local_cadence.gt(SPARSE_INTERVAL) | intervals.gt(SPARSE_INTERVAL)
+    candidates = score.abs().ge(threshold) & differences.abs().ge(minimum_change)
+    if minimum_rise is not None:
+        # Round away subtraction noise at the exact rise threshold.
+        rises = differences.round(9).gt(minimum_rise)
+        candidates = (candidates & differences.lt(0)) | rises
+        weak = weak | (rises & ~supported)
 
     result = pd.DataFrame({
         "Observed": values, "Rolling median": smoothed, "Change": differences,
         "MAD score": score, "Segment": segment, "Earlier epoch (UTC)": values.index.to_series().shift(),
-        "Low confidence": weak, "Candidate": score.abs().ge(threshold) & differences.abs().ge(minimum_change),
+        "Low confidence": weak, "Candidate": candidates,
     })
     diagnostics = {
         "cadence": cadence, "gap_limit": gap_limit, "gaps": int(gaps.sum()),

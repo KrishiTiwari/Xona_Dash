@@ -18,7 +18,8 @@ from coverage_search import search_coverage
 from ground import (EARTH_RADIUS_KM, find_passes, ground_latlon, observer_elevation,
                     observer_geometry, orbit_view_positions, sample_track, teme_to_earth,
                     visibility_dop)
-from manoeuvres import compare_orbital_fits, group_candidates, rtn_residual, screen_series, sustained_rises
+from manoeuvres import (MIN_AXIS_RISE_KM, compare_orbital_fits, group_candidates, rtn_residual,
+                        screen_series, sustained_rises)
 from orbit import RADIUS, metrics, plane_separation, propagate, wrapped_difference
 from store import ROOT, database, initialize, normalize, utc
 
@@ -290,6 +291,23 @@ def test_manoeuvre_screen_detects_steps_and_suppresses_isolated_points(level, st
     assert events.iloc[0]["Change"] == pytest.approx(step)
     assert not events.iloc[0]["Low confidence"]
     assert not diagnostics["short_segments"]
+
+
+@pytest.mark.parametrize(("step", "observations", "flagged", "low_confidence"), [
+    (0.150, 30, False, False),
+    (0.151, 30, True, False),
+    (-0.249, 30, False, False),
+    (-0.250, 30, True, False),
+    (0.151, 8, True, True),
+])
+def test_orbit_size_screen_uses_directional_thresholds(step, observations, flagged, low_confidence):
+    dates = pd.date_range("2026-01-01", periods=observations, freq="h", tz="UTC")
+    split = observations // 2
+    series = pd.Series([7000.0] * split + [7000.0 + step] * (observations - split), index=dates)
+    screened, _ = screen_series(series, 0.25, minimum_rise=MIN_AXIS_RISE_KM)
+    assert bool(screened["Candidate"].any()) == flagged
+    if flagged:
+        assert bool(screened.loc[screened["Candidate"], "Low confidence"].any()) == low_confidence
 
 
 def test_manoeuvre_screen_marks_sparse_cadence_and_does_not_bridge_a_gap():
