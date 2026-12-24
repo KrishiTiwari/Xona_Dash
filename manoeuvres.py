@@ -13,6 +13,8 @@ DEFAULT_SCORE = 6.0
 MIN_AXIS_RISE_KM = 0.15
 COMPARISON_TOLERANCE = pd.Timedelta(hours=6)
 SUSTAINED_MIN_RISE_KM = 0.5
+FIT_WINDOW = 5
+MIN_FIT_POINTS = 4
 
 
 def sustained_rises(values, minimum_rise=SUSTAINED_MIN_RISE_KM):
@@ -109,6 +111,39 @@ def group_candidates(screened):
             events.append({"start": earlier, "end": epoch, "change": change,
                            "low_confidence": row["Low confidence"], "epochs": [epoch]})
     return events
+
+
+def fit_local_trend(observations, reference):
+    """Estimate a trend and its scatter with medians of pairwise slopes and residuals."""
+    hours = (observations.index - reference).total_seconds().to_numpy() / 3600
+    values = observations.to_numpy()
+    left, right = np.triu_indices(len(values), k=1)
+    slope = np.median((values[right] - values[left]) / (hours[right] - hours[left]))
+    offsets = values - slope * hours
+    level = np.median(offsets)
+    scatter = np.median(np.abs(offsets - level)) / 0.67449
+    return level, scatter
+
+
+def assess_candidate(screened, event):
+    """Check whether a candidate separates two local trends in the raw GP history."""
+    start, end = event["start"], event["end"]
+    segment = screened.at[end, "Segment"]
+    before = screened.loc[:start].tail(FIT_WINDOW)
+    after = screened.loc[end:].head(FIT_WINDOW)
+    before = before.loc[before["Segment"].eq(segment), "Observed"].dropna()
+    after = after.loc[after["Segment"].eq(segment), "Observed"].dropna()
+    if min(len(before), len(after)) < MIN_FIT_POINTS:
+        return None, "Insufficient nearby fits"
+
+    reference = start + (end - start) / 2
+    old_level, old_scatter = fit_local_trend(before, reference)
+    new_level, new_scatter = fit_local_trend(after, reference)
+    step = float(new_level - old_level)
+    support_floor = max(abs(event["change"]) / 2, 3 * max(old_scatter, new_scatter))
+    if step * event["change"] <= 0 or abs(step) < support_floor:
+        return step, "Step not sustained"
+    return step, "Persistent change"
 
 
 def rtn_residual(reference, velocity, position):

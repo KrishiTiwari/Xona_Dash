@@ -27,8 +27,7 @@ from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     orbit_view_positions, sample_track, visibility_dop)
 from history_archive import MAX_ARCHIVE_BYTES, restore_history
 from hosted_worker import HostedWorker
-from manoeuvres import (DEFAULT_SCORE, MEDIAN_WINDOW, MIN_AXIS_RISE_KM, MIN_BASELINE, compare_orbital_fits,
-                        group_candidates, screen_series)
+from manoeuvres import DEFAULT_SCORE, MEDIAN_WINDOW, MIN_BASELINE, compare_orbital_fits, group_candidates
 from orbit import metrics, plane_separation, wrapped_difference
 from snapshot import SNAPSHOT
 from space_weather import ARCHIVE as WEATHER_ARCHIVE, GFZ_CITATION_URL
@@ -1007,6 +1006,11 @@ def drag_evidence_panel(catalog_id, values, display_range):
 def manoeuvres(rows, experiment_rows=None, display_range=None):
     if not rows:
         return
+    analysis = manoeuvre_analysis
+    if not hasattr(analysis, "assess_candidate"):
+        # Streamlit can retain the previous detector in memory after a source update.
+        analysis = reload(analysis)
+    minimum_rise = analysis.MIN_AXIS_RISE_KM
     if public_mode() and experiment_rows is None:
         st.caption("Screening uses saved CelesTrak records. A satellite can have a current orbit while its history is still too short to score.")
     spacecraft = {row["satellite"]: row["name"] for row in rows}
@@ -1016,12 +1020,15 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         ("Manoeuvre candidate", "A change large enough to flag for review. The available orbital records give an estimated time interval and can include fitting errors."),
         ("East–west and north–south candidates", "A jump in orbit size, or semi-major axis, can be a clue to a speed change along the orbit. A jump in tilt, or inclination, can be a clue to a change in the orbital plane."),
         ("Rolling median", "The middle value of five nearby observations. It smooths one-off spikes before the app compares consecutive values."),
-        ("Orbit rises", f"A rise of more than {MIN_AXIS_RISE_KM * 1000:g} m in the smoothed orbit size is flagged even when the MAD score is low or unavailable."),
+        ("Orbit rises", f"A rise of more than {minimum_rise * 1000:g} m in the smoothed orbit size is flagged even when the MAD score is low or unavailable."),
         ("MAD score", "A measure of how unusual a change is compared with the satellite’s usual variation. MAD stands for median absolute deviation. The score is used for drops in orbit size and changes in inclination."),
         ("Same-time orbit check", "The app uses the older and newer orbit records to estimate the satellite’s position at the same time. It compares the mismatch with other observations of the same satellite that were taken a similar number of hours apart."),
+        ("Trend check", "We fit a line through the raw GP measurements on each side of a flag, using their actual timestamps. The lines account for gradual drift. At least four nearby fits on each side must support a lasting change before it is marked persistent."),
+        ("Evidence strength", "Stronger evidence requires both a lasting change and an unusual same-time orbit mismatch with sufficient cadence. Both checks use the same public GP records. An operations report is needed to confirm the manoeuvre and its purpose."),
         ("Cadence and low confidence", "Cadence is how often observations are available. Long gaps make it harder to tell when a change happened. Short stretches with too few observations are left unscored."),
     ])
     with st.expander("Screening thresholds"):
+        st.caption(f"Rises above {minimum_rise * 1000:g} m are flagged before the evidence checks.")
         controls = st.columns(3)
         threshold = controls[0].number_input("Absolute MAD score", min_value=1.0,
                                              value=DEFAULT_SCORE, step=0.5,
@@ -1043,10 +1050,10 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         return
     data = data.drop_duplicates(EPOCH, keep="last").set_index(EPOCH)
     indicators = [
-        ("East–west candidate", "Semi-major axis (km)", axis_min, MIN_AXIS_RISE_KM),
+        ("Orbit size", "Semi-major axis (km)", axis_min, minimum_rise),
         ("North–south candidate", "Inclination (°)", inclination_min, None),
     ]
-    results = [(kind, metric, *screen_series(data[metric], minimum, threshold, minimum_rise=rise))
+    results = [(kind, metric, *analysis.screen_series(data[metric], minimum, threshold, minimum_rise=rise))
                for kind, metric, minimum, rise in indicators]
     diagnostics = results[0][3]
     cadence = diagnostics["cadence"]
@@ -1085,7 +1092,9 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
     events = []
     flagged_epochs = set()
     scored_epochs = set()
+    screened_metrics = {}
     for kind, metric, result, _ in results:
+        screened_metrics[metric] = result
         events.extend((kind, metric, event) for event in group_candidates(result))
         flagged_epochs.update(result.index[result["Candidate"]])
         scored_epochs.update(result.index[result["MAD score"].notna()])
@@ -1094,11 +1103,7 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
                   if event["start"] < range_end and event["end"] >= range_start]
     st.subheader("Sustained orbit rises")
     st.caption("Checks five daily median semi-major-axis values within eight days. The rise must span several days and total at least 0.5 km between the first and last two-day medians. This measures a trend in fitted orbital records. Confirmation of a burn requires independent evidence.")
-    detector = getattr(manoeuvre_analysis, "sustained_rises", None)
-    if detector is None:
-        # A running Streamlit process can retain the module from before a Git update.
-        detector = getattr(reload(manoeuvre_analysis), "sustained_rises", None)
-    rises = detector(data["Semi-major axis (km)"]) if detector else []
+    rises = analysis.sustained_rises(data["Semi-major axis (km)"])
     if display_range:
         rises = [rise for rise in rises if rise["start"] < range_end
                  and rise["end"] + pd.Timedelta(days=1) > range_start]
@@ -1109,8 +1114,6 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
              "Coverage": "Missing days" if rise["low_confidence"] else "Daily observations"}
             for rise in rises
         ]), hide_index=True, width="stretch")
-    elif detector is None:
-        st.warning("Sustained-rise screening is temporarily unavailable while the app updates.")
     else:
         st.info("No sustained orbit rises found in this view.")
     drag_evidence_panel(catalog_id, data["Semi-major axis (km)"], display_range)
@@ -1120,18 +1123,25 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
                               tuple(sorted(scored_epochs)))
         timeline = []
         for kind, metric, event in events:
+            fitted_change, persistence = analysis.assess_candidate(screened_metrics[metric], event)
             labels = [checks[epoch]["Orbit check"] for epoch in event["epochs"]]
             unusual = labels.count("Unusual orbit mismatch")
             orbit_check = f"{unusual} of {len(labels)} unusual" if unusual else (
                 "Within comparison range" if all(label == "Within comparison range" for label in labels)
                 else "Limited comparison data")
             unit = "km" if metric.endswith("(km)") else "°"
+            evidence = persistence
+            if persistence == "Persistent change" and unusual and not event["low_confidence"]:
+                evidence = "Stronger evidence"
             timeline.append({"Indicator": kind, "From (UTC)": event["start"], "To (UTC)": event["end"],
-                             "Change": f"{event['change']:+.4g} {unit}", "Same-time orbit check": orbit_check,
+                             "Flagged change": f"{event['change']:+.4g} {unit}",
+                             "Step after accounting for drift": f"{fitted_change:+.4g} {unit}" if fitted_change is not None else None,
+                             "Evidence": evidence, "Same-time orbit check": orbit_check,
                              "Timing": "Low confidence" if event["low_confidence"] else "Sufficient cadence"})
         st.dataframe(pd.DataFrame(timeline).sort_values("From (UTC)", ascending=False),
                      hide_index=True, width="stretch")
-        st.caption("Consecutive changes in the same direction are grouped. All events are candidates inferred from GP records.")
+        st.caption("Consecutive changes in the same direction are grouped. The times bracket an observed change in GP fits. "
+                   "An operations report is needed to confirm a burn.")
     elif scored_epochs and (not display_range or any(range_start <= epoch < range_end for epoch in scored_epochs)):
         st.info("No candidate events in the selected range." if display_range else "No candidate crossings in the scored history.")
     else:

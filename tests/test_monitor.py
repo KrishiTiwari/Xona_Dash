@@ -18,7 +18,7 @@ from coverage_search import search_coverage
 from ground import (EARTH_RADIUS_KM, find_passes, ground_latlon, observer_elevation,
                     observer_geometry, orbit_view_positions, sample_track, teme_to_earth,
                     visibility_dop)
-from manoeuvres import (MIN_AXIS_RISE_KM, compare_orbital_fits, group_candidates, rtn_residual,
+from manoeuvres import (MIN_AXIS_RISE_KM, assess_candidate, compare_orbital_fits, group_candidates, rtn_residual,
                         screen_series, sustained_rises)
 from orbit import RADIUS, metrics, plane_separation, propagate, wrapped_difference
 from store import ROOT, database, initialize, normalize, utc
@@ -308,6 +308,25 @@ def test_orbit_size_screen_uses_directional_thresholds(step, observations, flagg
     assert bool(screened["Candidate"].any()) == flagged
     if flagged:
         assert bool(screened.loc[screened["Candidate"], "Low confidence"].any()) == low_confidence
+
+
+@pytest.mark.parametrize(("step", "trend", "observations", "expected"), [
+    (0.190, -0.003, 30, "Persistent change"),
+    (0, 0.100, 30, "Step not sustained"),
+    (0.190, 0, 6, "Insufficient nearby fits"),
+])
+def test_candidate_evidence_distinguishes_a_step_from_drift(step, trend, observations, expected):
+    gaps = np.ones(observations)
+    gaps[observations // 2] = 2.0
+    hours = np.cumsum(gaps)
+    dates = pd.Timestamp("2026-01-01", tz="UTC") + pd.to_timedelta(hours, unit="h")
+    values = 7000 + trend * hours + step * (np.arange(observations) >= observations // 2)
+    screened, _ = screen_series(pd.Series(values, index=dates), 0.25, minimum_rise=MIN_AXIS_RISE_KM)
+    event, = group_candidates(screened)
+    fitted, evidence = assess_candidate(screened, event)
+    assert evidence == expected
+    if evidence != "Insufficient nearby fits":
+        assert fitted == pytest.approx(step, abs=1e-8)
 
 
 def test_manoeuvre_screen_marks_sparse_cadence_and_does_not_bridge_a_gap():
