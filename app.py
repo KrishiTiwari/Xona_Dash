@@ -16,10 +16,14 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
+import requests
 import streamlit as st
 import manoeuvres as manoeuvre_analysis
 
 from coverage_search import search_coverage
+from drag_evidence import (DOCUMENTED_EVENTS, KP_STORM_THRESHOLD, MIN_STEP_KM,
+                           WEATHER_FORMAT_URL, fetch_observed_weather, orbit_raise_evidence,
+                           preceding_weather)
 from ground import (EARTH_RADIUS_KM, POLAR_RADIUS_KM, STEP_SECONDS, find_passes,
                     ground_latlon, observer_elevation, observer_frame, observer_geometry,
                     orbit_view_positions, sample_track, visibility_dop)
@@ -914,6 +918,98 @@ def fit_evidence(catalog_id, history_records, flagged_epochs, scored_epochs):
     return compare_orbital_fits(catalog_id, records, set(flagged_epochs), set(scored_epochs))
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def observed_weather():
+    return fetch_observed_weather()
+
+
+@st.cache_data(ttl=7 * 24 * 3600, show_spinner=False)
+def historical_weather():
+    return fetch_observed_weather(historical=True)
+
+
+@st.cache_data(max_entries=16, show_spinner=False)
+def drag_candidates(values):
+    return orbit_raise_evidence(values)
+
+
+def drag_evidence_panel(catalog_id, values, display_range):
+    with st.expander("Orbit raises and drag evidence"):
+        with st.popover("How this works", icon=":material/info:"):
+            st.markdown(
+                "**Orbit size and persistence** · We take the middle fitted orbit size for each UTC day. "
+                f"A step must be at least {MIN_STEP_KM * 1000:g} m, exceed typical fitting noise when a "
+                "baseline is available, and retain at least half its gain across three daily medians. "
+                "This reduces flags from one-off changes in the tracking data.\n\n"
+                "**Atmospheric drag** · Solar activity and geomagnetic storms can heat the upper "
+                "atmosphere. The denser air removes orbital energy and can shrink the orbit faster. "
+                "We compare the decay rate over the previous seven days with the preceding baseline.\n\n"
+                "**Space weather** · Kp measures global geomagnetic activity on a 0–9 scale. Ap expresses "
+                "that activity on a linear scale. F10.7 is solar radio flux and helps describe solar "
+                "activity. These are environmental indicators rather than measurements of drag on this spacecraft.\n\n"
+                f"**Evidence labels** · A persistent step is an orbit raise candidate. Faster-than-usual "
+                f"decay followed by a rise, with Kp reaching {KP_STORM_THRESHOLD:g} in the prior week, "
+                "is consistent with drag compensation. A confirmed label requires an operations report. "
+                "Sparse records lower confidence. Direct sunlight pressure is a separate force and "
+                "cannot be isolated by this check."
+            )
+        start, end = display_range or (values.index.min(), values.index.max() + pd.Timedelta(microseconds=1))
+        documented = DOCUMENTED_EVENTS.get(catalog_id)
+        if documented and start <= documented[0] < end:
+            time, label, detail, source = documented
+            st.markdown(f"**{label} · {time:%d %b %Y %H:%M UTC}.** {detail} [Operations report]({source})")
+
+        candidates = drag_candidates(values)
+        candidates = candidates[(candidates.index < end) & (candidates.index + pd.Timedelta(days=1) > start)]
+        st.caption(f"Looks for an increase of at least {MIN_STEP_KM * 1000:g} m in the fitted orbit size "
+                   "with at least half the gain present across three daily medians. The minimum rises when "
+                   "the satellite’s orbit estimates are noisier. The date is the first higher daily fit.")
+        if candidates.empty:
+            if values.resample("D").median().notna().rolling(6).sum().lt(6).all():
+                st.info("Low confidence. This check needs six consecutive days with orbital records.")
+            else:
+                st.info("No persistent orbit-size step found in this date range.")
+            return
+
+        weather = None
+        if st.checkbox("Load observed space weather", key=f"drag_weather_{catalog_id}"):
+            try:
+                with st.spinner("Loading CelesTrak space weather…"):
+                    archive_cutoff = pd.Timestamp.now(tz="UTC").normalize() - pd.DateOffset(years=5)
+                    needs_archive = candidates.index.min() - pd.Timedelta(days=7) < archive_cutoff
+                    weather = historical_weather() if needs_archive else observed_weather()
+            except (requests.RequestException, ValueError):
+                st.warning("CelesTrak space weather is unavailable. Orbital results are still shown.")
+
+        rows = []
+        for day, event in candidates.iloc[::-1].iterrows():
+            context = preceding_weather(weather, day) if weather is not None else {}
+            peak_kp = context.get("Peak Kp", float("nan"))
+            enough_history = pd.notna(event["Prior 7 days (km/day)"]) and pd.notna(event["Baseline (km/day)"])
+            label = "Orbit raise candidate"
+            if event["Faster decay"] and peak_kp >= KP_STORM_THRESHOLD:
+                label = "Consistent with drag compensation"
+            rows.append({
+                "First higher fit (UTC)": day.date(),
+                "Evidence": label,
+                "Orbital baseline": "Available" if enough_history else "Low confidence",
+                "Daily orbit rise (km)": event["Daily orbit rise (km)"],
+                "Prior 7 days (km/day)": event["Prior 7 days (km/day)"],
+                "Baseline (km/day)": event["Baseline (km/day)"],
+                "Peak Kp": peak_kp,
+                "Mean Ap": context.get("Mean Ap"),
+                "Mean F10.7 (sfu)": context.get("Mean F10.7 (sfu)"),
+            })
+        st.dataframe(pd.DataFrame(rows).round(3), hide_index=True, width="stretch")
+        st.caption("Weather columns summarize the seven full UTC days before the rise and are blank "
+                   "when the archive lacks a complete window. Kp measures geomagnetic activity. Ap "
+                   "expresses that activity on a linear scale. F10.7 is a measure of solar radio flux.")
+        st.markdown("A drag-consistent flag needs faster decay than the satellite’s earlier baseline "
+                    "and Kp of at least 5 in that week. The flag describes the evidence available "
+                    "from public records. A confirmed purpose requires an operations report. "
+                    f"[CelesTrak data definitions]({WEATHER_FORMAT_URL})")
+
+
 def manoeuvres(rows, experiment_rows=None, display_range=None):
     if not rows:
         return
@@ -1021,6 +1117,7 @@ def manoeuvres(rows, experiment_rows=None, display_range=None):
         st.warning("Sustained-rise screening is temporarily unavailable while the app updates.")
     else:
         st.info("No sustained orbit rises found in this view.")
+    drag_evidence_panel(catalog_id, data["Semi-major axis (km)"], display_range)
     st.subheader("Candidate events")
     if events:
         checks = fit_evidence(catalog_id, history_records, tuple(sorted(flagged_epochs)),
@@ -1166,6 +1263,9 @@ def experimental(metadata, records, catalog_id):
                     "flagged zero candidates in that interval when run on the saved ISS history.")
         st.caption("Historical verification example. The measurements are daily medians derived from "
                    "Space-Track GP records. A change in these records is evidence of an orbital trend.")
+        st.markdown("NASA confirmed a reboost on **8 June at 14:00 UTC** to prepare for a Soyuz "
+                    "landing and rendezvous. [NASA flight report]"
+                    "(https://www.nasa.gov/blogs/stationreport/2016/06/08/iss-daily-summary-report-06-08-16/)")
         st.table(pd.DataFrame({
             "Date (UTC)": [f"2016-06-{day:02}" for day in range(6, 12)],
             "Median semi-major axis (km)": [
