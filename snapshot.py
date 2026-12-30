@@ -61,16 +61,22 @@ def main():
 
         with database(args.db) as db, Session() as session:
             initialize(db)
+            last_log = db.execute("SELECT COALESCE(max(id), 0) FROM acquisition_log").fetchone()[0]
             sync(db, None, session)
             print(f"Snapshot contains {publish_snapshot(db)} orbital records.")
-            failed = False
             for row in db.execute("""SELECT key,status,failures FROM provider_state
                                      WHERE key='CelesTrak' OR key LIKE 'CelesTrak:%'
                                      ORDER BY key"""):
                 print(f"{row['key']}: {row['status']}")
-                failed |= bool(row["failures"] or row["status"].startswith("Paused"))
-            if failed:
-                print("CelesTrak checks failed or are paused. The last good records were kept.", file=sys.stderr)
+            attempts = db.execute("SELECT key,status FROM acquisition_log WHERE id>? ORDER BY id",
+                                  (last_log,)).fetchall()
+            if not attempts:
+                print("No CelesTrak requests were due or the provider is paused. Existing records were retained.")
+            failures = [row for row in attempts if row["status"] not in {"OK", "No records"}]
+            for row in failures:
+                print(f"CelesTrak request failed this run ({row['key']}): {row['status']}. "
+                      "Existing records were retained.", file=sys.stderr)
+            if failures:
                 return 1
     else:
         uri = args.db.resolve().as_uri() + "?mode=ro"

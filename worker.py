@@ -120,7 +120,9 @@ def acquire(db, key, interval, run, consume):
         local_history_error = ":history:" in key and isinstance(error, RecordError)
         if local_history_error:
             delay = interval
-        pause = provider == "CelesTrak" and status.startswith("HTTP ")
+        # Server failures and throttling need a cooldown, including Retry-After.
+        permanent_http = re.fullmatch(r"HTTP (?:3\d\d|4\d\d)", status) and status != "HTTP 429"
+        pause = provider == "CelesTrak" and permanent_http
         cooldown = time.time() + delay
         with db:
             db.execute("""UPDATE provider_state SET status=?,failures=failures+1,next=?,added=0
@@ -259,7 +261,14 @@ def sync(db, space, public, discovery=False, interleave_experimental=False, chec
                         lambda rows: catalog(db, rows))
     if not check_celestrak:
         return
-    for satellite in SATELLITES:
+    # Older workers persisted temporary provider failures as permanent pauses.
+    with db:
+        db.execute("""UPDATE provider_state SET status='Cooldown' WHERE key='CelesTrak'
+                      AND (status GLOB 'Paused on HTTP 5[0-9][0-9]' OR status='Paused on HTTP 429')""")
+    failed = {row["key"] for row in db.execute(
+        "SELECT key FROM provider_state WHERE key LIKE 'CelesTrak:%' AND failures > 0"
+    )}
+    for satellite in sorted(SATELLITES, key=lambda item: f"CelesTrak:{item}" in failed):
         if interleave_experimental:
             process_experimental_request(db, space)
         paced(db, "CelesTrak")
